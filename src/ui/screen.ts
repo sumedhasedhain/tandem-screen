@@ -23,16 +23,16 @@ import { shortcutsDialog, shortcutsOn } from './shortcuts.ts';
 
 /** Kept while the app is open, so that visiting another step does not lose the place. */
 const place = new Map<string, { recordId: number; undo: Undo[] }>();
+type Choice = Pick<Judgement, 'decision' | 'reason'>;
 interface Undo {
   recordId: number;
-  before: Pick<Judgement, 'decision' | 'reason'>;
+  before: Choice;
+  /** What was decided. Undo works only while this is still what is stored. */
+  after: Choice;
 }
 
-const same = (
-  a: Pick<Judgement, 'decision' | 'reason'> | undefined,
-  d: Decision | null,
-  reason: string,
-) => (a?.decision ?? null) === d && (a?.reason ?? '') === reason;
+const same = (a: Choice | undefined, d: Decision | null, reason: string) =>
+  (a?.decision ?? null) === d && (a?.reason ?? '') === reason;
 
 export function screenStage(): View {
   const { project: p } = review();
@@ -69,7 +69,7 @@ export function screenStage(): View {
     record: Rec;
     decision: Decision | null;
     reason: string;
-    undoing: boolean;
+    undone: Undo | null;
   } | null = null;
   let failedNote = false;
   let lastError: unknown;
@@ -235,8 +235,12 @@ export function screenStage(): View {
   };
 
   // ---- Saving ----
-  const store = async (r: Rec, change: db.JudgementChange) => {
-    const saved = await db.saveJudgement(p.id, r.id, change, mine(r));
+  const store = async (
+    r: Rec,
+    change: db.JudgementChange,
+    seen: Partial<Judgement> | undefined = mine(r),
+  ) => {
+    const saved = await db.saveJudgement(p.id, r.id, change, seen);
     review().mine.set(r.id, saved);
     announce(p.id, r.id);
   };
@@ -254,6 +258,7 @@ export function screenStage(): View {
       button('Try again', () => retry(), { class: 'primary' }),
       button('Save a backup file with it', () => backupWithPending()),
       button('Drop it', () => {
+        if (failedDecision?.undone) state.undo.push(failedDecision.undone);
         failedDecision = null;
         failedNote = false;
         clearError();
@@ -289,7 +294,7 @@ export function screenStage(): View {
       if (failedNote) await saveNote();
       const f = failedDecision;
       if (failedNote || !f) return;
-      if (await write(f.record, f.decision, f.reason, f.undoing))
+      if (await write(f.record, f.decision, f.reason, f.undone))
         advance(f.record, f.decision, f.reason);
     } finally {
       busy = false;
@@ -352,13 +357,14 @@ export function screenStage(): View {
     r: Rec,
     decision: Decision | null,
     reason: string,
-    undoing = false,
+    undone: Undo | null = null,
   ): Promise<boolean> => {
     try {
       const old = mine(r);
       const before = { decision: old?.decision ?? null, reason: old?.reason ?? '' };
-      await store(r, { decision, reason });
-      if (!undoing) state.undo.push({ recordId: r.id, before });
+      const after = { decision, reason };
+      await store(r, after, undone ? undone.after : old);
+      if (!undone) state.undo.push({ recordId: r.id, before, after });
       failedDecision = null;
       settleAlert();
       return true;
@@ -369,11 +375,13 @@ export function screenStage(): View {
         else review().mine.delete(r.id);
         showVerdict();
         showError(
-          `Another tab already recorded “${verdict(error.current)}” for this record. Nothing was overwritten. Decide again if you want to change it.`,
+          undone
+            ? `Nothing was undone. Another tab changed this record later, to “${verdict(error.current)}”.`
+            : `Another tab already recorded “${verdict(error.current)}” for this record. Nothing was overwritten. Decide again if you want to change it.`,
         );
         return false;
       }
-      failedDecision = { record: r, decision, reason, undoing };
+      failedDecision = { record: r, decision, reason, undone };
       showFailure(error);
       return false;
     }
@@ -430,7 +438,7 @@ export function screenStage(): View {
       if (index < 0) return;
       at = index;
       show(true);
-      if (await write(records[index]!, last.before.decision, last.before.reason, true)) {
+      if (await write(records[index]!, last.before.decision, last.before.reason, last)) {
         show(true);
         say(`Undone. This record is back to: ${verdict(mine(records[index]!))}.`);
       }

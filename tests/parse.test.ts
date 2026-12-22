@@ -46,8 +46,41 @@ describe('fields', () => {
       '10.1016/s0140-6736(05)12345-6',
     );
     expect(normaliseDoi('(see 10.5555/x1).')).toBe('10.5555/x1');
-    expect(normaliseDoi('http://dx.doi.org/10.1002/%28SICI%291097')).toBe('10.1002/(sici)1097');
+    expect(normaliseDoi('http://dx.doi.org/10.1016/S0140-6736%2805%2912345-6')).toBe(
+      '10.1016/s0140-6736(05)12345-6',
+    );
     expect(normaliseDoi('n71')).toBe('');
+  });
+  const SICI = '10.1002/(sici)1097-0258(19981230)17:24<2815::aid-sim110>3.0.co;2-8';
+  it.each([
+    [SICI, SICI],
+    [`${SICI} [doi]`, SICI],
+    [SICI.replace('<', '&lt;').replace('>', '&gt;'), SICI],
+    [`https://doi.org/${encodeURIComponent(SICI)}`, SICI],
+    [`doi.org/${encodeURIComponent(SICI)}`, SICI],
+    [`https://onlinelibrary.wiley.com/doi/${SICI}/abstract`, SICI],
+    ['10.1890/0012-9658(2006)87[1:ab]2.0.co;2', '10.1890/0012-9658(2006)87[1:ab]2.0.co;2'],
+    [
+      '10.1002/(sici)1(199)1:1<1::aid-a1>3.0.co;2-#',
+      '10.1002/(sici)1(199)1:1<1::aid-a1>3.0.co;2-#',
+    ],
+    ['10.5555/a&b;c', '10.5555/a&b;c'],
+    ['<https://doi.org/10.5555/x1>', '10.5555/x1'],
+    ['<a href="https://doi.org/10.5555/x1">10.5555/x1</a>', '10.5555/x1'],
+    ['<doi>10.5555/x1</doi>', '10.5555/x1'],
+    [
+      'https://www.scopus.com/inward/record.uri?eid=2-s2.0-1&doi=10.1159%2f000512345&partnerID=40&md5=abcdef',
+      '10.1159/000512345',
+    ],
+    ['https://x.org/r?doi=10.1159/000512345&amp;partnerID=40', '10.1159/000512345'],
+    ['https://doi.org/10.5555/x1?utm_source=mail#top', '10.5555/x1'],
+    ['https://x.org/articles/10.3389/fpubh.2020.1/full', '10.3389/fpubh.2020.1'],
+    ['https://x.org/doi/pdf/10.5555/x1.pdf', '10.5555/x1'],
+    // Cut at the "<" by the program that wrote the file: the same for a whole journal issue.
+    ['10.1002/(sici)1097-0258(19981230)17:24', ''],
+    ['10.1002/(sici)1097-0258(19981230)17:24<2815::aid-sim110', ''],
+  ])('reads the whole DOI, or none, from %s', (raw, doi) => {
+    expect(normaliseDoi(raw)).toBe(doi);
   });
   it('normalises PubMed IDs and years', () => {
     expect(normalisePmid(' PMID: 099123 ')).toBe('99123');
@@ -114,6 +147,81 @@ describe('RIS', () => {
       'Record 3: no title. It is imported without one.',
     ]);
   });
+  it('joins repeated and wrapped abstract lines', () => {
+    const { references, warnings } = parseFile(
+      `TY  - JOUR
+TI  - T
+AB  - Para one.
+AB  - Para two is a bit longer than one.
+AB  - Para three, where any
+AD - related decline is common. METHODS: we did.
+ER - positive tumours were left out.
+N2  - Short
+ER  - 
+`,
+    );
+    expect(references).toHaveLength(1);
+    expect(references[0]?.abstract).toBe(
+      'Para one. Para two is a bit longer than one. Para three, where any AD - related decline is common. METHODS: we did. ER - positive tumours were left out.',
+    );
+    expect(warnings).toEqual([]);
+  });
+  it('loses no wrapped line and no repeated field, in either tag style', () => {
+    const tags = ['TI', 'AB', 'N2', 'JO', 'AU', 'KW', 'VL', 'IS', 'SP', 'DO', 'AD', 'ID', 'CY'];
+    for (const gap of [' ', '  '])
+      for (const tag of tags)
+        for (const wrapped of ['AD - related words', 'SP - ecific words', 'plain words']) {
+          const { references, warnings, skipped } = parseFile(
+            `TY${gap}- JOUR\n${tag === 'TI' ? '' : `TI${gap}- T\n`}${tag}${gap}- 2001 first\n${wrapped}\n${tag}${gap}- 2002 second\nER${gap}- \n`,
+          );
+          const all = JSON.stringify([references, warnings, skipped]);
+          const kept = (text: string) =>
+            all.includes(text) || skipped.some((x) => x.startsWith(tag));
+          const what = `${tag}${gap}- with "${wrapped}": ${all}`;
+          expect(kept(wrapped), what).toBe(true);
+          expect(kept('2002'), what).toBe(true);
+        }
+  });
+  it('names a second year instead of dropping it', () => {
+    const { references, warnings } = parseFile(
+      'TY  - JOUR\nTI  - T\nPY  - 2001\nPY  - 2002\nER  - \n',
+    );
+    expect(references[0]?.year).toBe(2001);
+    expect(warnings).toEqual([expect.stringContaining('left out: “2002”')]);
+  });
+  it('reports a line that could be a field or text', () => {
+    const { references, warnings } = parseFile(
+      'TY  - JOUR\nTI  - T\nAB  - Seen in\nAD - Alzheimer disease.\nER  - \n',
+    );
+    expect(references[0]?.abstract).toBe('Seen in AD - Alzheimer disease.');
+    expect(warnings).toEqual([expect.stringMatching(/^Line 4: “AD -” has one space/)]);
+  });
+  it('says what it leaves out', () => {
+    const { warnings, skipped } = parseFile(
+      'TY  - JOUR\nlost before any tag\nTI  - One\nTI  - Two\nDO  - 10.1002/(SICI)1097-0258(1998)17:24\nAD  - Oslo\nAD  - Bergen\nLA  - en\nER  - \nTY  - JOUR\nTI  - B\nAD  - Rome\nER  - \n',
+    );
+    expect(warnings).toEqual([
+      'Line 2: text before the first field of a record was ignored.',
+      'Record 1: TI appears 2 times with different content. Only the first was read; left out: “Two”.',
+      'Record 1: the DOI “10.1002/(SICI)1097-0258(1998)17:24” is cut short or damaged and was left out.',
+    ]);
+    expect(skipped).toEqual(['AD (2 records)', 'LA (1 record)']);
+  });
+  it.each([
+    ['DP  - NLM\nAN  - 34567890'],
+    ['N1  - PMID: 34567890'],
+    ['N1  - Cited by: 3\nN1  - Export Date: 1 May 2026; PMID: 34567890'],
+    ['DB  - Scopus\nC2  - 34567890'],
+    ['DB  - Embase\nDB  - Medline\nC5  - 34567890'],
+  ])('finds the PubMed ID in %j', (lines) => {
+    expect(parseFile(`TY  - JOUR\nTI  - X\n${lines}\nER  - \n`).references[0]?.pmid).toBe(
+      '34567890',
+    );
+  });
+  it('takes no other number for a PubMed ID', () => {
+    for (const lines of ['C2  - 2019123', 'DB  - Scopus\nC2  - PMC123456', 'N1  - 34567890'])
+      expect(parseFile(`TY  - JOUR\nTI  - X\n${lines}\nER  - \n`).references[0]?.pmid).toBe('');
+  });
   it('does not take an accession number of another database for a PubMed ID', () => {
     const { references } = parseFile('TY  - JOUR\nTI  - X\nAN  - 2019123\nDB  - Embase\nER  - \n');
     expect(references[0]?.pmid).toBe('');
@@ -160,7 +268,59 @@ BTI - An invented handbook
   });
 });
 
+describe('PubMed, what is easily lost', () => {
+  it('keeps group authors, repeated abstracts and DOIs with angle brackets', () => {
+    const { references, warnings, skipped } = parseFile(
+      `PMID- 9921604
+stray words
+TI  - A title
+AB  - First part.
+AB  - Second part.
+FAU - Lindqvarn, Matti
+AU  - Lindqvarn M
+CN  - Imaginary Falls Group
+VI  - 17
+VI  - 18
+AID - 10.1002/(sici)1097-0258(19981230)17:24<2815::aid-sim110>3.0.co;2-8 [doi]
+PL  - ENGLAND
+`,
+    );
+    expect(references[0]).toMatchObject({
+      abstract: 'First part. Second part.',
+      authors: ['Lindqvarn, Matti', 'Imaginary Falls Group'],
+      doi: '10.1002/(sici)1097-0258(19981230)17:24<2815::aid-sim110>3.0.co;2-8',
+    });
+    expect(warnings).toEqual([
+      'Line 2: text before the first field of a record was ignored.',
+      'Record 1: VI appears 2 times with different content. Only the first was read; left out: “18”.',
+    ]);
+    expect(skipped).toEqual(['AU (1 record)', 'PL (1 record)']);
+  });
+});
+
 describe('BibTeX', () => {
+  it('keeps odd DOIs, finds PubMed IDs and lists what it leaves out', () => {
+    const { references, warnings, skipped } = parseFile(
+      String.raw`@article{a, title = {T}, volume = {1}, volume = {2}, abstract = {One.}, abstract = {Two.},
+  doi = {10.1002/(sici)1097-0258(19981230)17:24$<$2815::aid-sim110$>$3.0.co;2-8},
+  pubmed_id = {34567890}, address = {Oslo}}
+@article{b, title = {U}, doi = {10.5555/a--b\_c}, note = {PMID: 34567891}}
+@article{c, title = {V}, doi = {10.1002/(sici)1\textless{}2::aid-x\textgreater{}3.0.co;2-8}}`,
+    );
+    expect(references).toMatchObject([
+      {
+        doi: '10.1002/(sici)1097-0258(19981230)17:24<2815::aid-sim110>3.0.co;2-8',
+        pmid: '34567890',
+        abstract: 'One. Two.',
+      },
+      { doi: '10.5555/a--b_c', pmid: '34567891' },
+      { doi: '10.1002/(sici)1<2::aid-x>3.0.co;2-8' },
+    ]);
+    expect(warnings).toEqual([
+      'Record 1: volume appears 2 times with different content. Only the first was read; left out: “2”.',
+    ]);
+    expect(skipped).toEqual(['address (1 record)', 'note (1 record)']);
+  });
   it('reads strings, nesting, quotes, joins and LaTeX', () => {
     const { references, warnings } = parseFile(String.raw`
 % a comment line

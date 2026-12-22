@@ -1,10 +1,10 @@
-import { findDuplicates, type DuplicateGroup } from '../core/dedupe.ts';
-import { backupFile } from '../core/files.ts';
+import { findDuplicates, type DuplicateSearch } from '../core/dedupe.ts';
+import { backupFile, readFile } from '../core/files.ts';
 import { activeRecords, conflictsOf } from '../core/outcome.ts';
-import { UserError, type HistoryEntry, type Project, type Review } from '../core/types.ts';
+import { LIMITS, UserError, type HistoryEntry, type Project, type Review } from '../core/types.ts';
 import * as db from '../db.ts';
 import { compareStage } from './compare.ts';
-import { button, download, fileName, h, plural, when } from './dom.ts';
+import { button, dialog, download, fileName, h, plural, when } from './dom.ts';
 import { duplicatesStage } from './duplicates.ts';
 import { homePage } from './home.ts';
 import { recordsStage } from './records.ts';
@@ -123,16 +123,26 @@ export const go = (id: string | null, stage: Stage = 'records') => {
   location.hash = id ? `#/${id}/${stage}` : '#/';
 };
 
-let groupCache: { of: Review; groups: DuplicateGroup[] } | null = null;
-export function duplicateGroups(): DuplicateGroup[] {
+let groupCache: (DuplicateSearch & { of: Review }) | null = null;
+export function duplicateSearch(): DuplicateSearch {
   const r = review();
-  if (r.project.setId) return [];
+  if (r.project.setId) return { groups: [], common: { count: 0, example: '' } };
   if (groupCache?.of !== r) {
     const decided = new Set([...r.mine.values()].filter((j) => j.decision).map((j) => j.recordId));
-    groupCache = { of: r, groups: findDuplicates(r.records, r.project.distinct, decided) };
+    groupCache = { of: r, ...findDuplicates(r.records, r.project.distinct, decided) };
   }
-  return groupCache.groups;
+  return groupCache;
 }
+
+/** Runs slow work after the page has been painted, and shows what went wrong instead of nothing. */
+export const later = (work: () => void) =>
+  setTimeout(() => {
+    try {
+      work();
+    } catch (error) {
+      showError(explain(error));
+    }
+  }, 30);
 
 export const undecided = () =>
   activeRecords(review()).filter((r) => !review().mine.get(r.id)?.decision).length;
@@ -146,10 +156,32 @@ export async function saveBackup(source: Review = review()) {
     console.error(error);
   }
   const at = new Date().toISOString();
+  const text = backupFile(source, history);
+  // A backup is worth nothing if it does not open again, so it is read back before it is offered.
+  try {
+    if (new Blob([text]).size > LIMITS.backupBytes)
+      throw new UserError('It is larger than the 200 MB that can be opened again.');
+    readFile(text);
+  } catch (error) {
+    dialog('No backup was saved', (close) => [
+      h(
+        'p',
+        {},
+        `The file was checked before saving, and it could not be opened again. ${explain(error)}`,
+      ),
+      h(
+        'p',
+        {},
+        'Your work is still in this browser. Do not clear its data. Export all records with decisions under Report, and report this as a bug.',
+      ),
+      h('div', { class: 'actions' }, button('Close', close)),
+    ]);
+    return;
+  }
   download(
     fileName(source.project.title, `private-backup-${at.slice(0, 10)}.json`),
     'application/json',
-    backupFile(source, history),
+    text,
   );
   source.project.lastBackupAt = at;
   await db.markBackup(source.project.id, at).catch(() => undefined);

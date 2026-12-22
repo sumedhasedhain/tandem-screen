@@ -2,7 +2,16 @@ import { parseFile } from '../core/parse.ts';
 import { decode, detectEncoding, type Encoding } from '../core/text.ts';
 import { LIMITS, UserError } from '../core/types.ts';
 import * as db from '../db.ts';
-import { attempt, change, duplicateGroups, go, review, undecided, type View } from './app.ts';
+import {
+  attempt,
+  change,
+  duplicateSearch,
+  go,
+  later,
+  review,
+  undecided,
+  type View,
+} from './app.ts';
 import { add, button, dialog, h, onSubmit, plural } from './dom.ts';
 import { field } from './home.ts';
 import { criteriaDialog } from './criteria.ts';
@@ -13,7 +22,7 @@ export function recordsStage(): View {
     type: 'file',
     id: 'import-file',
     multiple: true,
-    accept: '.ris,.nbib,.bib,.bibtex,.txt,.enw,text/plain',
+    accept: '.ris,.nbib,.bib,.bibtex,.txt,text/plain',
     'data-focus': true,
   });
   input.addEventListener('change', () => {
@@ -108,9 +117,9 @@ export function recordsStage(): View {
       next,
     );
     // The search can take a moment with thousands of records, so the page is shown first.
-    setTimeout(() => {
+    later(() => {
       if (!next.isConnected) return;
-      const groups = duplicateGroups().length;
+      const groups = duplicateSearch().groups.length;
       next.append(
         groups
           ? button(
@@ -124,7 +133,7 @@ export function recordsStage(): View {
               class: 'primary',
             }),
       );
-    }, 30);
+    });
   }
   return { element };
 }
@@ -159,7 +168,7 @@ async function preview(file: File): Promise<void> {
       const result = h('div', { 'aria-live': 'polite' });
       const add_ = h('button', { type: 'submit', class: 'primary' });
       const show = () => {
-        const { references, warnings, format } = parsed;
+        const { references, warnings, skipped, format } = parsed;
         add_.textContent = `Add ${plural(references.length, 'record')}`;
         result.replaceChildren(
           h(
@@ -183,6 +192,16 @@ async function preview(file: File): Promise<void> {
               h('summary', {}, `${plural(warnings.length, 'note')} about this file`),
               h('ul', {}, ...warnings.slice(0, 200).map((w) => h('li', {}, w))),
               warnings.length > 200 ? h('p', {}, `and ${warnings.length - 200} more.`) : null,
+            ),
+          );
+        if (skipped.length)
+          add(
+            result,
+            h(
+              'details',
+              { class: 'muted' },
+              h('summary', {}, `${plural(skipped.length, 'field')} will not be kept`),
+              h('p', {}, `${skipped.join(', ')}.`),
             ),
           );
       };

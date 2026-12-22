@@ -1,7 +1,7 @@
-import { pairKey, type DuplicateGroup } from '../core/dedupe.ts';
+import { looksSame, pairKey, type DuplicateGroup } from '../core/dedupe.ts';
 import type { Rec } from '../core/types.ts';
 import * as db from '../db.ts';
-import { change, duplicateGroups, go, refreshHeader, review, type View } from './app.ts';
+import { change, duplicateSearch, go, later, refreshHeader, review, type View } from './app.ts';
 import { add, button, h, plural } from './dom.ts';
 import { citation, titleDiff, verdict } from './record.ts';
 
@@ -22,7 +22,7 @@ export function duplicatesStage(): View {
 
   const show = () => {
     if (!body.isConnected) return;
-    const groups = duplicateGroups();
+    const { groups, common } = duplicateSearch();
     const certain = groups.filter((g) => g.certain);
     body.replaceChildren();
     if (p.setId)
@@ -98,6 +98,15 @@ export function duplicatesStage(): View {
           ),
         );
     }
+    if (common.count)
+      add(
+        body,
+        h(
+          'p',
+          { class: 'notice' },
+          `${plural(common.count, 'record')} ${common.count === 1 ? 'shares its' : 'share their'} title, DOI or PubMed ID with more than 20 others${common.example ? `, for example “${common.example}”` : ''}. That is too common to be a sign of a duplicate, so they are listed only when something else matches.`,
+        ),
+      );
     if (removed.length) add(body, removedList(removed, byId, !!p.setId));
     refreshHeader();
   };
@@ -105,7 +114,10 @@ export function duplicatesStage(): View {
   const groupCard = (g: DuplicateGroup, number: number) => {
     const members = g.ids.map((id) => byId.get(id)!);
     let keep = g.keep;
-    const same = new Set(g.ids);
+    // What the person ticked or unticked; the rest follows from a comparison with the kept record.
+    const chosen = new Map<number, boolean>();
+    const isSame = (m: Rec) => chosen.get(m.id) ?? looksSame(m, byId.get(keep)!);
+    const same = { has: (id: number) => id === keep || isSame(byId.get(id)!) };
     const cards = h('div', { class: 'members' });
     const confirm = button('', () => {
       const dups = g.ids.filter((id) => id !== keep && same.has(id));
@@ -119,10 +131,18 @@ export function duplicatesStage(): View {
         `${plural(dups.length, 'duplicate')} removed.`,
       ).then(focusTitle);
     });
+    const unticked = h(
+      'p',
+      { class: 'muted' },
+      'Records that are not ticked stay in the list as different records.',
+    );
     const label = () => {
       const n = g.ids.filter((id) => id !== keep && same.has(id)).length;
-      confirm.textContent = `Remove ${plural(n, 'duplicate')}, keep the other`;
+      confirm.textContent = n
+        ? `Remove ${plural(n, 'duplicate')}, keep the other`
+        : 'Tick the records that are the same';
       confirm.toggleAttribute('disabled', n === 0);
+      unticked.hidden = n === 0 || n === g.ids.length - 1;
     };
     const draw = () => {
       cards.replaceChildren(
@@ -134,14 +154,12 @@ export function duplicatesStage(): View {
           });
           radio.addEventListener('change', () => {
             keep = m.id;
-            same.add(m.id);
             draw();
             cards.querySelector<HTMLElement>('input[type=radio]:checked')?.focus();
           });
           const box = h('input', { type: 'checkbox', checked: same.has(m.id) });
           box.addEventListener('change', () => {
-            if (box.checked) same.add(m.id);
-            else same.delete(m.id);
+            chosen.set(m.id, box.checked);
             label();
           });
           const decided = r.mine.get(m.id);
@@ -180,6 +198,7 @@ export function duplicatesStage(): View {
       { class: 'group', 'aria-label': `Group ${number}: ${g.why.join(', ')}` },
       h('p', { class: 'why' }, g.why.join(' · ')),
       cards,
+      unticked,
       h(
         'div',
         { class: 'actions' },
@@ -198,7 +217,7 @@ export function duplicatesStage(): View {
     );
   };
 
-  return { element, shown: () => setTimeout(show, 0) };
+  return { element, shown: () => later(show) };
 }
 
 const focusTitle = () =>

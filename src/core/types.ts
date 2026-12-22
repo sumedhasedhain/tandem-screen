@@ -60,7 +60,13 @@ export interface Project extends Criteria {
   distinct: string[];
   /** Set when the record list is shared; from then on it cannot change. */
   setId: string | null;
-  partner: (Reviewer & { exportedAt: string; mergedAt: string }) | null;
+  /** `replaced` counts decisions that a newer file changed before settling began. */
+  partner: (Reviewer & { exportedAt: string; mergedAt: string; replaced?: number }) | null;
+  /**
+   * The partner's decisions at the moment the first conflict was settled. Agreement is counted from
+   * these for good, because later changes can come out of the discussion.
+   */
+  agreed?: { at: string; decisions: [number, Decision][] };
   lastBackupAt: string | null;
 }
 

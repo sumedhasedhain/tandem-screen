@@ -47,3 +47,12 @@ export function cohenKappa(table: readonly (readonly number[])[]): Agreement {
     interval: [Math.max(-1, kappa - half), Math.min(1, kappa + half)],
   };
 }
+
+export function kappaText({ kappa, standardError, interval }: Agreement): string {
+  if (kappa === null || !interval) return 'not defined, because all decisions fall in one category';
+  // With perfect agreement, or one reviewer always choosing the same, the formula gives an error of
+  // 0. An interval without width would look like certainty.
+  return (standardError ?? 0) < 1e-6
+    ? `${kappa.toFixed(2)} (no confidence interval: the standard error is 0 for this table)`
+    : `${kappa.toFixed(2)} (95% CI ${interval[0].toFixed(2)} to ${interval[1].toFixed(2)})`;
+}

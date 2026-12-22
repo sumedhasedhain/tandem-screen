@@ -44,18 +44,19 @@ const ENTITIES: Record<string, string> = {
   nbsp: ' ',
 };
 
+const decodeEntities = (value: string) =>
+  value.replace(/&(#\d{1,7}|#x[\da-f]{1,6}|[a-z]+);/gi, (whole, name: string) => {
+    if (!name.startsWith('#')) return ENTITIES[name.toLowerCase()] ?? whole;
+    const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : Number(name.slice(1));
+    return code > 31 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
+      ? String.fromCodePoint(code)
+      : whole;
+  });
+
 /** Tidies one field: known inline markup and entities go, white space collapses. */
 export function clean(value: string): string {
   return (
-    value
-      .replace(/<\/?(?:i|b|em|strong|sub|sup|p|(?:jats|mml):[a-z-]+)>/gi, '')
-      .replace(/&(#\d{1,7}|#x[\da-f]{1,6}|[a-z]+);/gi, (whole, name: string) => {
-        if (!name.startsWith('#')) return ENTITIES[name.toLowerCase()] ?? whole;
-        const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : Number(name.slice(1));
-        return code > 31 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff)
-          ? String.fromCodePoint(code)
-          : whole;
-      })
+    decodeEntities(value.replace(/<\/?(?:i|b|em|strong|sub|sup|p|(?:jats|mml):[a-z-]+)>/gi, ''))
       // eslint-disable-next-line no-control-regex
       .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
       .replace(/\s+/g, ' ')
@@ -63,26 +64,62 @@ export function clean(value: string): string {
   );
 }
 
-/** Extracts a DOI and lower-cases ASCII letters, because DOI names compare without case. */
+const unclosed = (text: string, open: string, close: string) =>
+  text.split(open).length > text.split(close).length;
+
+/**
+ * True for a DOI that lost its end. Older DOIs in SICI form contain "<" and ">", and programs that
+ * stop at the "<" leave ISSN(date)volume:issue, which every article of that issue shares.
+ */
+const isCutDoi = (doi: string) =>
+  unclosed(doi, '<', '>') ||
+  unclosed(doi, '[', ']') ||
+  /^10\.[\d.]+\/(?:\(sici\))?\d{4}-\d{3}[\dx]\(\d{4,8}\)[\d:]*$/i.test(doi) ||
+  (/\/\(sici\)/i.test(doi) && !/>.*;\d-.$/.test(doi));
+
+/** Corrects DOIs that version 0.1.0 stored cut short, or with the rest of a link behind them. */
+export const repairDoi = (doi: string) => (isCutDoi(doi) ? '' : doi.replace(/&partnerid=.*$/, ''));
+
+/**
+ * Extracts a DOI and lower-cases ASCII letters, because DOI names compare without case. A DOI may
+ * hold nearly any character, so only what a link or markup adds is removed. Returns '' when the
+ * DOI is not complete: a shortened one would make different articles look the same.
+ */
 export function normaliseDoi(value: string): string {
-  let text = value.trim();
-  if (/^https?:/i.test(text)) {
+  let text = decodeEntities(value).trim();
+  const link = /https?:\/\/|doi\.org\//i.test(text);
+  if (link) {
+    const parameter = /[?&](?:doi|rft_id)=(?:info:)?(?:doi[:/])?([^&#\s]+)/i.exec(text)?.[1];
+    // A SICI may end in "#"; any other "#" or "?" starts what follows the address.
+    text = parameter ?? text.replace(/(?:\?|(?<!;\d-)#).*$/s, '');
+  }
+  if (link || /%(?:2f|28|29|3a|3b|3c|3e)/i.test(text)) {
     try {
       text = decodeURIComponent(text);
     } catch {
       // A stray percent sign: use the text as it stands.
     }
   }
-  let doi = /10\.\d{4,9}(?:\.\d+)*\/[^\s"<>]+/.exec(text)?.[0] ?? '';
-  doi = doi.replace(/[.,;:'\]}]+$/, '');
-  while (doi.endsWith(')') && doi.split(')').length > doi.split('(').length)
-    doi = doi.slice(0, -1).replace(/[.,;]+$/, '');
-  return doi.replace(/[A-Z]+/g, (s) => s.toLowerCase());
+  let doi = /(?<![\d.])10\.\d{4,9}(?:\.\d+)*\/[^\s"]+/.exec(text)?.[0] ?? '';
+  doi = doi.replace(/<(?:\/|br\b).*$/i, '');
+  if (link && !/doi\.org\//i.test(text))
+    doi = doi.replace(/(?:\/(?:abstract|e?pdf|full|fulltext|html|meta|summary)|\.pdf)$/i, '');
+  for (let before = ''; before !== doi;) {
+    before = doi;
+    doi = doi.replace(/[.,;:']+$/, '');
+    for (const pair of ['()', '<>', '[]', '{}'])
+      if (doi.endsWith(pair[1]!) && unclosed(doi, pair[1]!, pair[0]!)) doi = doi.slice(0, -1);
+  }
+  return isCutDoi(doi) ? '' : doi.replace(/[A-Z]+/g, (s) => s.toLowerCase());
 }
 
 export function normalisePmid(value: string): string {
   return /^\s*(?:pmid:?\s*)?0*([1-9]\d{0,8})\s*$/i.exec(value)?.[1] ?? '';
 }
+
+/** Reads "PMID: 123" inside a note, never a bare number. */
+export const pmidFromNote = (value: string) =>
+  /\bPMID:?\s*0*([1-9]\d{0,8})\b/i.exec(value)?.[1] ?? '';
 
 export function pmidFromUrl(value: string): string {
   return (

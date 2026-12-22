@@ -1,5 +1,6 @@
-import { advances } from './core/outcome.ts';
-import { checkMerge, type Backup, type DecisionFile, type Package } from './core/files.ts';
+import { advances, basisOf } from './core/outcome.ts';
+import { checkMerge, listId, type Backup, type DecisionFile, type Package } from './core/files.ts';
+import { repairDoi } from './core/text.ts';
 import {
   DEFAULT_REASONS,
   LIMITS,
@@ -157,7 +158,10 @@ export const loadReview = (id: string) =>
       );
     const review: Review = {
       project,
-      records: (await wait(store('records').getAll(range(id)))) as Rec[],
+      records: ((await wait(store('records').getAll(range(id)))) as Rec[]).map((r) => ({
+        ...r,
+        doi: repairDoi(r.doi),
+      })),
       mine: await byRecord<Judgement>('mine'),
       partner: await byRecord<Judgement>('partner'),
       resolutions: await byRecord<Resolution>('resolutions'),
@@ -268,9 +272,14 @@ export const markBackup = (id: string, at: string) =>
 
 /** Freezes the record list, so that both reviewers judge exactly the same records. */
 export const lockRecords = (id: string) =>
-  changeProject(id, (p) => {
-    p.setId ??= newId();
-  });
+  changeProject(
+    id,
+    () => undefined,
+    ['records'],
+    async (store, p) => {
+      p.setId ??= listId((await wait(store('records').getAll(range(id)))) as Rec[]);
+    },
+  );
 
 export const addImport = (
   id: string,
@@ -288,7 +297,9 @@ export const addImport = (
       const record: Rec = { ...ref, id: p.nextId++, importId, dupOf: null };
       store('records').add({ ...record, projectId: id });
     }
-    p.imports.push({ ...info, id: importId, count: references.length, at: now() });
+    // Never longer or emptier than what a backup may hold.
+    const source = (info.source.trim() || info.fileName).slice(0, LIMITS.name);
+    p.imports.push({ ...info, source, id: importId, count: references.length, at: now() });
   });
 
 /** Takes an import back, unless something in it was already screened. */
@@ -302,6 +313,8 @@ export const removeImport = (id: string, importId: number) =>
       throw new UserError(
         `You already screened ${used} ${used === 1 ? 'record' : 'records'} from this file, so it cannot be removed.`,
       );
+    // Undone decisions and erased notes leave a row behind, which must go with its record.
+    for (const recordId of gone) store('mine').delete([id, recordId]);
     for (const r of records) {
       if (gone.has(r.id)) store('records').delete([id, r.id]);
       else if (r.dupOf !== null && gone.has(r.dupOf)) store('records').put({ ...r, dupOf: null });
@@ -356,10 +369,12 @@ export const saveJudgement = (
   id: string,
   recordId: number,
   change: JudgementChange,
-  seen: Judgement | undefined,
+  seen: Partial<Judgement> | undefined,
 ) =>
-  transact(['projects', 'mine', 'history'], 'readwrite', async (store) => {
+  transact(['projects', 'records', 'mine', 'history'], 'readwrite', async (store) => {
     const project = await projectIn(store, id);
+    if (!(await wait(store('records').getKey([id, recordId]))))
+      throw new UserError('This record was removed in another tab, together with its file.');
     if (project.partner)
       throw new UserError(
         'The decisions were compared with the other reviewer’s, so they are final. Settle differences under Compare.',
@@ -397,13 +412,13 @@ export async function mergeDecisions(id: string, file: DecisionFile): Promise<vo
   await changeProject(
     id,
     () => undefined,
-    ['records', 'mine', 'partner', 'history'],
+    ['records', 'mine', 'partner', 'resolutions', 'history'],
     async (store, project) => {
       const rows = async (name: Store) =>
         (await wait(store(name).getAll(range(id)))) as Judgement[];
       const map = (items: Judgement[]) => new Map(items.map((j) => [j.recordId, j]));
       const partner = await rows('partner');
-      checkMerge(
+      const check = checkMerge(
         {
           project,
           records: (await wait(store('records').getAll(range(id)))) as Rec[],
@@ -414,6 +429,11 @@ export async function mergeDecisions(id: string, file: DecisionFile): Promise<vo
         file,
       );
       const before = map(partner);
+      // Settled by the first version, which did not keep the basis: these are the best there is.
+      if (!project.agreed && (await wait(store('resolutions').count(range(id)))))
+        project.agreed = { at: now(), decisions: basisOf(partner) };
+      const replaced =
+        (project.partner?.replaced ?? 0) + (project.agreed ? 0 : check.changed + check.removed);
       store('partner').delete(range(id));
       for (const j of file.judgements) {
         store('partner').add({ ...j, projectId: id });
@@ -421,7 +441,12 @@ export async function mergeDecisions(id: string, file: DecisionFile): Promise<vo
         if (j.decision && (old?.decision !== j.decision || old.reason !== j.reason))
           store('history').add({ ...j, who: 'partner', projectId: id });
       }
-      project.partner = { ...file.reviewer, exportedAt: file.exportedAt, mergedAt: now() };
+      project.partner = {
+        ...file.reviewer,
+        exportedAt: file.exportedAt,
+        mergedAt: now(),
+        ...(replaced ? { replaced } : {}),
+      };
     },
   );
 }
@@ -436,7 +461,7 @@ export const saveResolution = (
     ['projects', 'mine', 'partner', 'resolutions', 'history'],
     'readwrite',
     async (store) => {
-      await projectIn(store, id);
+      const project = await projectIn(store, id);
       const read = async (name: Store) =>
         (await wait(store(name).get([id, recordId]))) as Judgement | undefined;
       const a = (await read('mine'))?.decision;
@@ -447,6 +472,10 @@ export const saveResolution = (
         Resolution | undefined;
       if (stored?.at !== seen?.at) throw new StaleError(undefined);
       const next: Resolution = { recordId, ...change, at: now() };
+      if (!project.agreed) {
+        const partner = (await wait(store('partner').getAll(range(id)))) as Judgement[];
+        store('projects').put({ ...project, agreed: { at: next.at, decisions: basisOf(partner) } });
+      }
       store('resolutions').put({ ...next, projectId: id });
       store('history').add({
         recordId,

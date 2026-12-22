@@ -1,27 +1,36 @@
-import { emptyReference, type ParseResult } from './parse.ts';
-import { normaliseDoi, normalisePmid, pmidFromUrl, yearOf } from './text.ts';
+import {
+  Collector,
+  emptyReference,
+  type FieldReader,
+  type Fields,
+  type ParseResult,
+} from './parse.ts';
+import { normaliseDoi, normalisePmid, pmidFromNote, pmidFromUrl, yearOf } from './text.ts';
 import type { Reference } from './types.ts';
 
-// Tags accepted with one space before the hyphen, which some exporters write. Restricting the
-// list keeps wrapped abstract lines such as "US - based trials" from being read as tags.
+// Tags accepted with one space before the hyphen, which some exporters write. Which style a record
+// uses is taken from its TY line, so that a wrapped abstract line such as "AD - related decline"
+// stays text in the usual two-space files.
 const KNOWN = new Set(
   'TY ER TI T1 T2 T3 AU A1 A2 A3 AB N1 N2 PY Y1 Y2 DA JO JF JA J1 J2 VL IS SP EP DO UR L1 L2 L3 KW SN AN DB DP ID M1 M3 PB CY LA AD C1 C2 C3 C7 ST'.split(
     ' ',
   ),
 );
 
-type Fields = Map<string, string[]>;
+// In one-space files such a line is ambiguous. These fields never start with words in lower case.
+const NOT_WORDS = new Set('AD AN CY DB DP EP ID IS M1 M3 PB PY SN SP ST VL Y1 Y2'.split(' '));
 
 export function parseRis(text: string): ParseResult {
-  const references: Reference[] = [];
-  const warnings: string[] = [];
+  const found = new Collector();
+  const { warnings } = found;
   let fields: Fields | null = null;
+  let oneSpace = false;
   let startLine = 0;
   let last: string[] | null = null;
   let strayFrom = 0;
 
   const flush = () => {
-    if (fields) references.push(toReference(fields));
+    if (fields) found.add(fields, toReference);
     fields = null;
     last = null;
   };
@@ -29,14 +38,23 @@ export function parseRis(text: string): ParseResult {
   text.split('\n').forEach((raw, index) => {
     const line = raw.replace(/^\s+(?=[A-Z][A-Z0-9] {2}-)/, '');
     const match = /^([A-Z][A-Z0-9])( {1,2})-(?: (.*)|\s*)$/.exec(line);
-    const tag = match && (match[2]!.length === 2 || KNOWN.has(match[1]!)) ? match[1]! : null;
+    const value = match?.[3] ?? '';
+    const isTag = (name: string) => {
+      if (match![2]!.length === 2) return true;
+      if (name === 'TY') return /^[A-Z]{2,7}\s*$/.test(value);
+      if (name === 'ER') return !value.trim();
+      const words = NOT_WORDS.has(name) && /^\p{Ll}.*\s\S/u.test(value);
+      return oneSpace && KNOWN.has(name) && !words;
+    };
+    const tag = match && isTag(match[1]!) ? match[1]! : null;
     if (tag === 'TY') {
       if (fields)
         warnings.push(
           `Line ${startLine}: record has no end marker (ER). It was closed where the next one starts.`,
         );
       flush();
-      fields = new Map([['TY', [match![3]?.trim() ?? '']]]);
+      fields = new Map([['TY', [value.trim()]]]);
+      oneSpace = match![2]!.length === 1;
       startLine = index + 1;
       strayFrom = 0;
     } else if (tag === 'ER') {
@@ -49,9 +67,17 @@ export function parseRis(text: string): ParseResult {
     } else if (tag) {
       last = fields.get(tag) ?? [];
       fields.set(tag, last);
-      last.push(match![3] ?? '');
-    } else if (line.trim() && last) {
+      last.push(value);
+    } else if (line.trim()) {
+      if (!last) {
+        warnings.push(`Line ${index + 1}: text before the first field of a record was ignored.`);
+        return;
+      }
       last.push(`${last.pop()} ${line.trim()}`);
+      if (match && KNOWN.has(match[1]!) && !/^\p{Ll}/u.test(value))
+        warnings.push(
+          `Line ${index + 1}: “${match[1]} -” has one space where this record uses two. It was read as part of the field above it.`,
+        );
     }
   });
   // TypeScript cannot see that the callback above assigns this.
@@ -61,39 +87,52 @@ export function parseRis(text: string): ParseResult {
     );
     flush();
   }
-  return { references, warnings };
+  return found.result();
 }
 
-function toReference(f: Fields): Reference {
-  const all = (...tags: string[]) => tags.flatMap((t) => f.get(t) ?? []).filter((v) => v.trim());
-  const one = (...tags: string[]) => all(...tags)[0] ?? '';
-  const start = one('SP').trim();
-  const end = one('EP').trim();
-  const urls = all('UR', 'L3', 'L2', 'L1');
-  const fromPubmed = /pubmed|medline/i.test(all('DB', 'DP').join(' '));
+function toReference(f: FieldReader): Reference {
+  const start = f.one('SP').trim();
+  const end = f.one('EP').trim();
+  const urls = f.peek('UR', 'L3', 'L2', 'L1');
+  // N2 and AB are both used for abstracts, sometimes with one of them cut short. Several lines of
+  // the same tag are paragraphs of one abstract.
+  const [ab, n2] = [f.peek('AB').join(' '), f.peek('N2').join(' ')];
+  const abstract = n2.length > ab.length ? n2 : ab;
+  f.all(abstract === n2 ? 'N2' : 'AB');
+  if (ab === n2) f.all('AB');
   return {
     ...emptyReference(),
-    type: /^[A-Z]{2,7}/.exec(one('TY'))?.[0] ?? 'GEN',
-    title: one('TI', 'T1', 'CT', 'BT'),
-    // N2 and AB are both used for abstracts, sometimes with one of them cut short.
-    abstract: all('AB', 'N2').reduce((a, b) => (b.length > a.length ? b : a), ''),
-    authors: all('AU', 'A1'),
-    year: yearOf(one('PY', 'Y1', 'DA')),
-    journal: one('T2', 'JF', 'JO', 'JA', 'J2', 'J1'),
-    volume: one('VL'),
-    issue: one('IS'),
+    type: /^[A-Z]{2,7}/.exec(f.one('TY'))?.[0] ?? 'GEN',
+    title: f.one('TI', 'T1') || f.one('CT') || f.one('BT'),
+    abstract,
+    authors: f.all('AU', 'A1'),
+    year: yearOf(f.one('PY') || f.one('Y1') || f.one('DA')),
+    journal: f.one('T2') || f.one('JF') || f.one('JO') || f.one('JA') || f.one('J2') || f.one('J1'),
+    volume: f.one('VL'),
+    issue: f.one('IS'),
     pages: end && end !== start && !start.includes('-') ? `${start}-${end}` : start,
     doi:
-      all('DO').map(normaliseDoi).find(Boolean) ??
-      urls
+      f.doi(f.all('DO')) ||
+      (urls
         .filter((u) => /doi/i.test(u))
         .map(normaliseDoi)
         .find(Boolean) ??
-      '',
-    pmid:
-      (fromPubmed ? all('AN').map(normalisePmid).find(Boolean) : undefined) ??
-      urls.map(pmidFromUrl).find(Boolean) ??
-      '',
-    keywords: all('KW'),
+        ''),
+    pmid: pubmedId(f) || (urls.map(pmidFromUrl).find(Boolean) ?? ''),
+    keywords: f.all('KW'),
   };
+}
+
+/** Where databases put the PubMed ID; docs/methods.md has the source for each. */
+function pubmedId(f: FieldReader): string {
+  const from = f.peek('DB', 'DP').join(' ');
+  const embase = /embase/i.test(from);
+  const values = [
+    ...(/pubmed|medline|\bNLM\b/i.test(from) && !embase ? f.peek('AN') : []),
+    ...(/scopus/i.test(from) ? f.peek('C2') : []),
+    ...(embase ? f.peek('C5') : []),
+  ];
+  return (
+    values.map(normalisePmid).find(Boolean) ?? f.peek('N1').map(pmidFromNote).find(Boolean) ?? ''
+  );
 }

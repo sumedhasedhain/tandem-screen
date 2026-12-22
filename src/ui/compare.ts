@@ -5,8 +5,8 @@ import {
   readFile,
   type DecisionFile,
 } from '../core/files.ts';
-import type { Agreement } from '../core/kappa.ts';
-import { activeRecords, agreementOf, conflictsOf } from '../core/outcome.ts';
+import { kappaText, type Agreement } from '../core/kappa.ts';
+import { activeRecords, agreementOf, basisOf, changedLater, conflictsOf } from '../core/outcome.ts';
 import { LIMITS, UserError, type Rec } from '../core/types.ts';
 import * as db from '../db.ts';
 import {
@@ -14,9 +14,10 @@ import {
   app,
   attempt,
   clearError,
-  duplicateGroups,
+  duplicateSearch,
   explain,
   go,
+  later,
   redrawStrip,
   refreshHeader,
   reload,
@@ -162,9 +163,9 @@ function exchange(): View {
       );
       say('The reviewer package is in your downloads.');
     });
-  setTimeout(() => {
+  later(() => {
     if (!gate.isConnected) return;
-    const open = duplicateGroups().length;
+    const open = duplicateSearch().groups.length;
     if (open)
       gate.replaceChildren(
         `First check ${plural(open, 'possible duplicate')}, because the list cannot change afterwards. `,
@@ -199,7 +200,7 @@ function exchange(): View {
           { class: 'primary' },
         ),
       );
-  }, 30);
+  });
   return { element };
 }
 
@@ -235,7 +236,7 @@ function confirmMerge(file: DecisionFile) {
       ? h(
           'p',
           {},
-          `Compared with the file merged before, ${plural(check.changed, 'decision')} changed and ${check.removed} ${check.removed === 1 ? 'is' : 'are'} missing. Your resolutions are kept.`,
+          `Compared with the file merged before, ${plural(check.changed, 'decision')} changed, ${plural(check.reasons, 'reason')} for exclusion changed, and ${plural(check.removed, 'decision')} ${check.removed === 1 ? 'is' : 'are'} missing. Your resolutions are kept.${r.project.agreed || r.resolutions.size ? ' The agreement figures stay as they were when you settled the first conflict.' : ''}`,
         )
       : h(
           'p',
@@ -286,7 +287,7 @@ function merged(): View {
       ? h(
           'p',
           { class: 'warning' },
-          `${partner.name} has not decided ${plural(waiting, 'record')} yet. Open a newer decision file below when it is ready.`,
+          `${partner.name} has not decided ${plural(waiting, 'record')} yet. Open a newer decision file below when it is ready.${p.agreed ? '' : ' Wait for it before you settle a conflict: from then on the agreement figures are fixed.'}`,
         )
       : null,
     desk,
@@ -448,6 +449,10 @@ function merged(): View {
       );
       clearError();
       review().resolutions.set(c.id, saved);
+      review().project.agreed ??= {
+        at: saved.at,
+        decisions: basisOf(review().partner.values()),
+      };
       announce(p.id);
       armed = false;
       const next = [...conflicts.keys()]
@@ -554,11 +559,6 @@ function merged(): View {
   };
 }
 
-export const kappaText = (a: Agreement): string =>
-  a.kappa === null || !a.interval
-    ? 'not defined, because all decisions fall in one category'
-    : `${a.kappa.toFixed(2)} (95% CI ${a.interval[0].toFixed(2)} to ${a.interval[1].toFixed(2)})`;
-
 function agreementPanel(): HTMLElement {
   const r = review();
   const { two, three, advance, categories } = agreementOf(r);
@@ -596,10 +596,12 @@ function agreementPanel(): HTMLElement {
       ),
     );
   const percent = (a: Agreement) => (a.n ? `${(a.observed * 100).toFixed(1)}%` : 'none yet');
+  const changed = changedLater(r);
   return h(
     'section',
     { class: 'column agreement', 'aria-labelledby': 'agreement-h' },
     h('h2', { id: 'agreement-h' }, 'Agreement before discussion'),
+    changed ? h('p', { class: 'warning' }, changed) : null,
     h(
       'dl',
       { class: 'figures' },
@@ -634,7 +636,7 @@ function agreementPanel(): HTMLElement {
     h(
       'p',
       { class: 'muted' },
-      'Counted from the independent decisions; settling conflicts does not change them. The interval is a large-sample approximation and is unreliable with few records.',
+      'Counted from the independent decisions, and fixed when the first conflict is settled. The interval is a large-sample approximation and is unreliable with few records.',
     ),
   );
 }

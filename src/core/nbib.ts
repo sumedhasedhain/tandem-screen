@@ -1,17 +1,23 @@
-import { emptyReference, type ParseResult } from './parse.ts';
-import { normaliseDoi, normalisePmid, yearOf } from './text.ts';
+import {
+  Collector,
+  emptyReference,
+  type FieldReader,
+  type Fields,
+  type ParseResult,
+} from './parse.ts';
+import { normalisePmid, yearOf } from './text.ts';
 import type { Reference } from './types.ts';
 
 /** PubMed format: a tag padded to four characters, "- ", and continuation lines indented by six. */
 export function parseNbib(text: string): ParseResult {
-  const references: Reference[] = [];
-  const warnings: string[] = [];
-  let fields: Map<string, string[]> | null = null;
+  const found = new Collector();
+  const { warnings } = found;
+  let fields: Fields | null = null;
   let last: string[] | null = null;
   let stray = false;
 
   const flush = () => {
-    if (fields) references.push(toReference(fields));
+    if (fields) found.add(fields, toReference);
   };
 
   text.split('\n').forEach((line, index) => {
@@ -36,36 +42,37 @@ export function parseNbib(text: string): ParseResult {
       last = fields.get(tag) ?? [];
       fields.set(tag, last);
       last.push(match![2]!);
-    } else if (line.trim() && last) {
-      last.push(`${last.pop()} ${line.trim()}`);
+    } else if (line.trim()) {
+      if (last) last.push(`${last.pop()} ${line.trim()}`);
+      else warnings.push(`Line ${index + 1}: text before the first field of a record was ignored.`);
     }
   });
   flush();
-  return { references, warnings };
+  return found.result();
 }
 
-function toReference(f: Map<string, string[]>): Reference {
-  const all = (...tags: string[]) => tags.flatMap((t) => f.get(t) ?? []).filter((v) => v.trim());
-  const one = (...tags: string[]) => all(...tags)[0] ?? '';
-  const title = one('TI');
-  const full = all('FAU');
+function toReference(f: FieldReader): Reference {
+  const title = f.one('TI');
+  const full = f.all('FAU');
   return {
     ...emptyReference(),
-    type: f.has('BTI') ? 'CHAP' : 'JOUR',
-    title: !title || /^\[?not available\]?\.?$/i.test(title.trim()) ? one('TT', 'BTI') : title,
-    abstract: one('AB'),
-    authors: full.length ? full : all('AU'),
-    year: yearOf(one('DP')) ?? yearOf(one('DEP', 'EDAT')),
-    journal: one('JT', 'TA', 'BTI'),
-    volume: one('VI'),
-    issue: one('IP'),
-    pages: one('PG'),
-    doi:
-      all('LID', 'AID')
+    type: f.peek('BTI').length ? 'CHAP' : 'JOUR',
+    title: !title || /^\[?not available\]?\.?$/i.test(title) ? f.one('TT') || f.one('BTI') : title,
+    abstract: f.all('AB').join(' '),
+    // CN is a group that signed as an author.
+    authors: [...(full.length ? full : f.all('AU')), ...f.all('CN')],
+    year: yearOf(f.one('DP')) ?? yearOf(f.one('DEP')) ?? yearOf(f.one('EDAT')),
+    journal: f.one('JT') || f.one('TA') || f.one('BTI'),
+    volume: f.one('VI'),
+    issue: f.one('IP'),
+    pages: f.one('PG'),
+    doi: f.doi(
+      f
+        .all('LID', 'AID')
         .filter((v) => /\[doi\]/i.test(v))
-        .map(normaliseDoi)
-        .find(Boolean) ?? '',
-    pmid: normalisePmid(one('PMID')),
-    keywords: [...all('OT'), ...all('MH')],
+        .map((v) => v.replace(/\[doi\]/i, '')),
+    ),
+    pmid: normalisePmid(f.one('PMID')),
+    keywords: [...f.all('OT'), ...f.all('MH')],
   };
 }

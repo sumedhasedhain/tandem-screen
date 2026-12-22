@@ -1,5 +1,5 @@
 import { cohenKappa } from './kappa.ts';
-import type { Decision, Rec, Review } from './types.ts';
+import type { Decision, Judgement, Rec, Review } from './types.ts';
 
 /** Include and maybe both send a record on to full text; only exclude stops it. */
 export const advances = (d: Decision) => d !== 'exclude';
@@ -84,8 +84,16 @@ export function flowOf(review: Review): Flow {
 
 const ORDER: Decision[] = ['include', 'maybe', 'exclude'];
 
-/** Agreement between the two independent sets of decisions. Resolutions never enter it. */
+/** The decisions that agreement is counted from, as they are now. */
+export const basisOf = (partner: Iterable<Judgement>): [number, Decision][] =>
+  [...partner].flatMap((j) => (j.decision ? [[j.recordId, j.decision]] : []));
+
+/**
+ * Agreement between the two independent sets of decisions. Resolutions never enter it, and neither
+ * does anything the partner changed after settling began.
+ */
 export function agreementOf(review: Review) {
+  const theirs = new Map(review.project.agreed?.decisions ?? basisOf(review.partner.values()));
   const three = ORDER.map(() => ORDER.map(() => 0));
   const two = [
     [0, 0],
@@ -93,12 +101,35 @@ export function agreementOf(review: Review) {
   ];
   for (const r of activeRecords(review)) {
     const a = review.mine.get(r.id)?.decision;
-    const b = review.partner.get(r.id)?.decision;
+    const b = theirs.get(r.id);
     if (!a || !b) continue;
     three[ORDER.indexOf(a)]![ORDER.indexOf(b)]!++;
     two[advances(a) ? 0 : 1]![advances(b) ? 0 : 1]!++;
   }
   return { three, two, advance: cohenKappa(two), categories: cohenKappa(three) };
+}
+
+/** Says how the partner's decisions changed after the first comparison, or null if they did not. */
+export function changedLater({ project, partner }: Review): string | null {
+  const count = (n: number) => `${n} ${n === 1 ? 'decision' : 'decisions'}`;
+  const parts: string[] = [];
+  const name = project.partner?.name ?? 'the other reviewer';
+  const replaced = project.partner?.replaced;
+  if (replaced)
+    parts.push(
+      `A newer file from ${name} replaced ${count(replaced)} after the first comparison. The agreement figures use the newer ones.`,
+    );
+  if (project.agreed) {
+    const then = new Map(project.agreed.decisions);
+    const now = new Map(basisOf(partner.values()));
+    const changed = [...then].filter(([id, d]) => now.get(id) !== d).length;
+    const added = [...now.keys()].filter((id) => !then.has(id)).length;
+    if (changed || added)
+      parts.push(
+        `After the first conflict was settled, a newer file from ${name} changed ${count(changed)} and added ${added}. The agreement figures do not include that.`,
+      );
+  }
+  return parts.join(' ') || null;
 }
 
 export function conflictsOf(review: Review): Rec[] {

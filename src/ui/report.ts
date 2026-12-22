@@ -1,5 +1,6 @@
 import { decisionsCsv, includedCsv, includedRecords, toRis } from '../core/export.ts';
-import { activeRecords, flowOf, outcomeOf } from '../core/outcome.ts';
+import { kappaText } from '../core/kappa.ts';
+import { activeRecords, agreementOf, changedLater, flowOf, outcomeOf } from '../core/outcome.ts';
 import { prismaSvg } from '../core/prisma.ts';
 import { review, say, type View } from './app.ts';
 import { button, download, fileName, h, plural } from './dom.ts';
@@ -43,6 +44,8 @@ export function reportStage(): View {
     const reason = o.reason || 'No reason given';
     reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
   }
+  const { advance } = agreementOf(r);
+  const changed = changedLater(r);
   const included = includedRecords(r).length;
   const save = (suffix: string, type: string, text: () => string) => () => {
     download(fileName(p.title, suffix), type, text());
@@ -78,6 +81,19 @@ export function reportStage(): View {
           save('prisma-flow.svg', 'image/svg+xml', () => svg),
         ),
       ),
+      p.partner && advance.n
+        ? h(
+            'div',
+            { class: 'agreed' },
+            h('h3', {}, 'Agreement before discussion'),
+            h(
+              'p',
+              {},
+              `${(advance.observed * 100).toFixed(1)}% of ${plural(advance.n, 'record')}; Cohen’s kappa ${kappaText(advance)}.`,
+            ),
+            changed ? h('p', { class: 'warning' }, changed) : null,
+          )
+        : null,
       h('h3', {}, 'Export'),
       h(
         'div',

@@ -15,6 +15,17 @@ export interface DuplicateGroup {
 const TOKEN_OVERLAP = 0.7;
 const TITLE_SIMILARITY = 0.85;
 const CERTAIN_SIMILARITY = 0.9;
+/**
+ * A title or DOI that more records than this share says nothing about duplicates: "Editorial", or
+ * the DOI of a whole supplement. It also keeps the number of pairs in proportion to the records.
+ */
+const COMMON = 20;
+
+export interface DuplicateSearch {
+  groups: DuplicateGroup[];
+  /** Records whose title or identifier is too common to count, with one title as an example. */
+  common: { count: number; example: string };
+}
 
 export const pairKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
@@ -34,65 +45,96 @@ export function titleSimilarity(a: string, b: string): number {
   return dice(bigrams(a), bigrams(b));
 }
 
+const yearsFit = (a: Rec, b: Rec) =>
+  a.year === null || b.year === null || Math.abs(a.year - b.year) <= 1;
+const sameId = (a: Rec, b: Rec) =>
+  (a.doi !== '' && a.doi === b.doi) || (a.pmid !== '' && a.pmid === b.pmid);
+const otherId = (a: Rec, b: Rec) =>
+  (a.doi !== '' && b.doi !== '' && a.doi !== b.doi) ||
+  (a.pmid !== '' && b.pmid !== '' && a.pmid !== b.pmid);
+const squash = (key: string) => key.replaceAll(' ', '');
+
+/**
+ * Whether the page may tick two records as the same before a person has looked. Anything doubtful
+ * is still shown, but unticked: other identifiers, "part 1" and "part 2", or a title like "Letter".
+ */
+export function looksSame(a: Rec, b: Rec): boolean {
+  const [x, y] = [titleKey(a.title), titleKey(b.title)];
+  const numbers = (key: string) => (key.match(/\d+/g) ?? []).join();
+  if (otherId(a, b) || numbers(x) !== numbers(y)) return false;
+  const alike = squash(x) === squash(y) ? 1 : titleSimilarity(x, y);
+  return sameId(a, b)
+    ? alike >= 0.5
+    : alike >= TITLE_SIMILARITY && yearsFit(a, b) && x.split(' ').length > 2;
+}
+
 export function findDuplicates(
   records: readonly Rec[],
   distinct: Iterable<string>,
   decided: ReadonlySet<number> = new Set(),
-): DuplicateGroup[] {
+): DuplicateSearch {
   const active = records.filter((r) => r.dupOf === null);
-  const byId = new Map(active.map((r) => [r.id, r]));
   const keys = new Map(active.map((r) => [r.id, titleKey(r.title)]));
   const separate = new Set(distinct);
-  const edges = new Map<string, { a: number; b: number; why: string }>();
-  const link = (a: number, b: number, why: string) => {
-    const key = pairKey(a, b);
-    if (a !== b && !separate.has(key) && !edges.has(key)) edges.set(key, { a, b, why });
+  const common = new Set<Rec>();
+  const edges = new Map<string, { a: Rec; b: Rec; why: string }>();
+  const link = (a: Rec, b: Rec, why: string) => {
+    const key = pairKey(a.id, b.id);
+    if (!separate.has(key) && !edges.has(key)) edges.set(key, { a, b, why });
+  };
+  const linkEqual = (value: (r: Rec) => string, why: string, fits: typeof yearsFit) => {
+    const seen = Map.groupBy(active, value);
+    seen.delete('');
+    for (const same of seen.values()) {
+      if (same.length > COMMON) same.forEach((r) => common.add(r));
+      else same.forEach((b, i) => same.slice(0, i).forEach((a) => fits(a, b) && link(a, b, why)));
+    }
   };
 
-  for (const [field, label] of [
-    ['doi', 'Same DOI'],
-    ['pmid', 'Same PubMed ID'],
-  ] as const) {
-    const seen = new Map<string, number[]>();
-    for (const r of active) {
-      if (!r[field]) continue;
-      const others = seen.get(r[field]) ?? [];
-      for (const other of others) link(other, r.id, label);
-      others.push(r.id);
-      seen.set(r[field], others);
-    }
-  }
-  for (const [a, b, score] of similarTitles(active, keys)) {
-    const ya = byId.get(a)!.year;
-    const yb = byId.get(b)!.year;
-    if (ya !== null && yb !== null && Math.abs(ya - yb) > 1) continue;
+  linkEqual(
+    (r) => r.doi,
+    'Same DOI',
+    () => true,
+  );
+  linkEqual(
+    (r) => r.pmid,
+    'Same PubMed ID',
+    () => true,
+  );
+  for (const [a, b, score] of similarTitles(active, keys, common))
     link(a, b, score === 1 ? 'Same title' : `Similar title (${Math.floor(score * 100)}%)`);
-  }
+  linkEqual(
+    (r) => (common.has(r) ? '' : squash(keys.get(r.id)!)),
+    'Same title apart from spaces or hyphens',
+    yearsFit,
+  );
 
-  const parent = new Map<number, number>();
-  const find = (x: number): number => {
-    let root = x;
+  // Joins linked records into groups. Similar titles may not chain a group through the years.
+  const parent = new Map<Rec, Rec>();
+  const find = (r: Rec): Rec => {
+    let root = r;
     while (parent.has(root)) root = parent.get(root)!;
-    if (root !== x) parent.set(x, root);
+    if (root !== r) parent.set(r, root);
     return root;
   };
-  for (const { a, b } of edges.values()) {
-    const ra = find(a);
-    const rb = find(b);
-    if (ra !== rb) parent.set(Math.max(ra, rb), Math.min(ra, rb));
-  }
-  const groups = new Map<number, { ids: Set<number>; why: Set<string> }>();
-  for (const { a, b, why } of edges.values()) {
-    const root = find(a);
-    const group = groups.get(root) ?? { ids: new Set(), why: new Set() };
-    group.ids.add(a).add(b);
-    group.why.add(why);
-    groups.set(root, group);
+  const years = new Map(active.map((r) => [r, r.year === null ? [] : [r.year]]));
+  const spread = (list: number[]) => (list.length ? Math.max(...list) - Math.min(...list) : 0);
+  const why = new Map<Rec, Set<string>>();
+  for (const { a, b, why: reason } of edges.values()) {
+    const [ra, rb] = [find(a), find(b)];
+    if (ra !== rb) {
+      const [ya, yb] = [years.get(ra)!, years.get(rb)!];
+      const all = [...ya, ...yb];
+      if (!sameId(a, b) && spread(all) > Math.max(1, spread(ya), spread(yb))) continue;
+      parent.set(rb, ra);
+      years.set(ra, all.length ? [Math.min(...all), Math.max(...all)] : []);
+    }
+    why.set(ra, new Set([...(why.get(ra) ?? []), ...(why.get(rb) ?? []), reason]));
   }
 
-  return [...groups.values()]
-    .map(({ ids, why }) => {
-      const members = [...ids].sort((x, y) => x - y).map((id) => byId.get(id)!);
+  const groups = [...Map.groupBy(active, find)]
+    .filter(([, members]) => members.length > 1)
+    .map(([root, members]): DuplicateGroup => {
       const score = (r: Rec) =>
         (decided.has(r.id) ? 100 : 0) +
         (r.abstract ? 8 : 0) +
@@ -108,19 +150,23 @@ export function findDuplicates(
       return {
         ids: members.map((r) => r.id),
         keep: best.id,
-        why: [...why],
+        why: [...why.get(root)!],
         certain:
           (shared('doi') || shared('pmid')) &&
           agree('doi') &&
           agree('pmid') &&
           members.every((r) =>
             members.every(
-              (s) => titleSimilarity(keys.get(r.id)!, keys.get(s.id)!) >= CERTAIN_SIMILARITY,
+              (s) =>
+                looksSame(r, s) &&
+                titleSimilarity(keys.get(r.id)!, keys.get(s.id)!) >= CERTAIN_SIMILARITY,
             ),
           ),
       };
     })
     .sort((a, b) => a.ids[0]! - b.ids[0]!);
+  const example = [...common].find((r) => r.title)?.title ?? '';
+  return { groups, common: { count: common.size, example } };
 }
 
 /** How many numbers two sorted lists share; repeated numbers count as often as in both. */
@@ -139,12 +185,17 @@ function sharedCount(a: Uint32Array, b: Uint32Array, need = 0): number {
 
 /**
  * Prefix filtering: if two word sets overlap by at least TOKEN_OVERLAP, they must share a word
- * among the rarest few of each, so only those words need an index. No qualifying pair is missed.
+ * among the rarest few of each, so only those words need an index. No qualifying pair is missed,
+ * except of titles that more than COMMON others resemble; those records are added to `common`.
  */
-function* similarTitles(
+function similarTitles(
   records: readonly Rec[],
   keys: ReadonlyMap<number, string>,
-): Generator<[number, number, number]> {
+  common: Set<Rec>,
+): [Rec, Rec, number][] {
+  const found: [Rec, Rec, number][] = [];
+  const matches = new Int32Array(records.length);
+  const crowded = new Set<Rec>();
   const frequency = new Map<string, number>();
   const split = records.map((r) => new Set(keys.get(r.id)!.split(' ').filter(Boolean)));
   for (const set of split) for (const w of set) frequency.set(w, (frequency.get(w) ?? 0) + 1);
@@ -165,21 +216,36 @@ function* similarTitles(
   for (let i = 0; i < records.length; i++) {
     const mine = words[i]!;
     if (!mine.length) continue;
+    const b = records[i]!;
     const least = Math.ceil((mine.length * TOKEN_OVERLAP) / (2 - TOKEN_OVERLAP) - 1e-9);
-    for (const w of mine.subarray(0, mine.length - least + 1)) {
-      const others = index.get(w) ?? [];
-      for (const j of others) {
+    const rare = mine.subarray(0, mine.length - least + 1);
+    compare: for (const w of rare) {
+      for (const j of index.get(w) ?? []) {
         if (checkedFor[j] === i) continue;
         checkedFor[j] = i;
+        const a = records[j]!;
+        if (!yearsFit(a, b)) continue;
         const other = words[j]!;
         const need = (TOKEN_OVERLAP * (mine.length + other.length)) / 2 - 1e-9;
         if (sharedCount(mine, other, need) < need) continue;
-        const [a, b] = [records[j]!.id, records[i]!.id];
-        const score = keys.get(a) === keys.get(b) ? 1 : dice(pairsOf(j), pairsOf(i));
-        if (score >= TITLE_SIMILARITY) yield [a, b, score];
+        const score = keys.get(a.id) === keys.get(b.id) ? 1 : dice(pairsOf(j), pairsOf(i));
+        if (score < TITLE_SIMILARITY) continue;
+        if (++matches[j]! > COMMON) crowded.add(a);
+        if (++matches[i]! > COMMON || crowded.has(a)) {
+          crowded.add(b);
+          break compare;
+        }
+        found.push([a, b, score]);
       }
-      others.push(i);
-      index.set(w, others);
+    }
+    for (const w of rare) {
+      const list = index.get(w);
+      if (list) list.push(i);
+      else index.set(w, [i]);
     }
   }
+  // What resembles a common title is one too, also when it was compared before the limit was reached.
+  for (const [a, b] of found) if (crowded.has(a) || crowded.has(b)) crowded.add(a).add(b);
+  for (const r of crowded) common.add(r);
+  return found.filter(([a, b]) => !crowded.has(a) && !crowded.has(b));
 }

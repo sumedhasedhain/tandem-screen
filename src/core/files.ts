@@ -21,7 +21,6 @@ export interface Package extends Criteria {
   reviewId: string;
   setId: string;
   title: string;
-  leadId: string;
   records: Rec[];
 }
 
@@ -50,22 +49,10 @@ export type TandemFile =
 const write = (kind: TandemFile['kind'], data: object) =>
   JSON.stringify({ format: PREFIX + kind, version: VERSION, ...data });
 
-/**
- * The file for the second reviewer. Built field by field from the records and criteria, so that
- * nothing about the lead's screening can slip in: no decisions, reasons used, notes or progress.
- */
-export function packageFile(review: Review): string {
-  const p = review.project;
-  if (p.role !== 'lead' || !p.setId) throw new Error('Package needs a locked lead review');
-  const data: Package = {
-    reviewId: p.reviewId,
-    setId: p.setId,
-    title: p.title,
-    leadId: p.me.id,
-    reasons: p.reasons,
-    includeTerms: p.includeTerms,
-    excludeTerms: p.excludeTerms,
-    records: activeRecords(review).map((r) => ({
+const shared = (records: readonly Rec[]): Rec[] =>
+  records
+    .filter((r) => r.dupOf === null)
+    .map((r) => ({
       id: r.id,
       importId: 0,
       dupOf: null,
@@ -81,7 +68,43 @@ export function packageFile(review: Review): string {
       pmid: r.pmid,
       keywords: r.keywords,
       type: r.type,
-    })),
+    }));
+
+/**
+ * The id of a record list, worked out from its content. A review restored from a backup made before
+ * sharing therefore gets the same id again, and the other reviewer's file still fits.
+ */
+export function listId(records: readonly Rec[]): string {
+  const text = JSON.stringify(shared(records));
+  // ponytail: four FNV-style sums, to tell lists apart. Not a protection against forgery;
+  // crypto.subtle is missing on plain http and cannot be awaited inside a transaction.
+  const sums = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35];
+  const primes = [0x01000193, 0x5bd1e995, 0xcc9e2d51, 0x1b873593];
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    for (let k = 0; k < 4; k++) {
+      const x = Math.imul(sums[k]! ^ c, primes[k]!);
+      sums[k] = x ^ (x >>> 15);
+    }
+  }
+  return sums.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+/**
+ * The file for the second reviewer. Built field by field from the records and criteria, so that
+ * nothing about the lead's screening can slip in: no decisions, reasons used, notes or progress.
+ */
+export function packageFile(review: Review): string {
+  const p = review.project;
+  if (p.role !== 'lead' || !p.setId) throw new Error('Package needs a locked lead review');
+  const data: Package = {
+    reviewId: p.reviewId,
+    setId: p.setId,
+    title: p.title,
+    reasons: p.reasons,
+    includeTerms: p.includeTerms,
+    excludeTerms: p.excludeTerms,
+    records: shared(review.records),
   };
   return write('package', data);
 }
@@ -210,11 +233,27 @@ const readImport = (v: unknown): ImportInfo => {
   const o = obj(v, 'import');
   return {
     id: int(o, 'id'),
-    source: str(o, 'source', LIMITS.name),
+    // The first version could store a file name of up to 400 characters here.
+    source: str(o, 'source', 400).slice(0, LIMITS.name),
     kind: oneOf(o, 'kind', ['database', 'register']),
     fileName: str(o, 'fileName', 400),
     count: int(o, 'count'),
     at: date(o, 'at'),
+  };
+};
+
+const readAgreed = (v: unknown): NonNullable<Project['agreed']> => {
+  const o = obj(v, 'agreement');
+  return {
+    at: date(o, 'at'),
+    decisions: unique(
+      list(o, 'decisions', LIMITS.records, (item): [number, Decision] => {
+        const pair = { id: (item as unknown[] | null)?.[0], d: (item as unknown[] | null)?.[1] };
+        return [int(pair, 'id'), oneOf(pair, 'd', DECISIONS)];
+      }),
+      ([recordId]) => recordId,
+      'decisions',
+    ),
   };
 };
 
@@ -238,8 +277,10 @@ const readProject = (v: unknown): Project => {
         ...readReviewer(p),
         exportedAt: date(p, 'exportedAt'),
         mergedAt: date(p, 'mergedAt'),
+        ...(p.replaced === undefined ? {} : { replaced: int(p, 'replaced') }),
       };
     }),
+    ...(o.agreed === undefined ? {} : { agreed: readAgreed(o.agreed) }),
     lastBackupAt: orNull(o, 'lastBackupAt', date),
   };
 };
@@ -262,7 +303,13 @@ const readBackup = (o: Raw): Backup => {
   return {
     project,
     records,
-    mine: known(readJudgements(o, 'mine')),
+    // The first version kept empty rows of records whose file was removed. Numbers are never given
+    // out twice, so such a row can belong to nothing else, and the log still has every step.
+    mine: known(
+      readJudgements(o, 'mine').filter(
+        (j) => byId.has(j.recordId) || j.recordId >= project.nextId || j.recordId === 0,
+      ),
+    ),
     partner: known(readJudgements(o, 'partner')),
     resolutions: known(
       unique(
@@ -314,7 +361,6 @@ export function readFile(text: string): TandemFile {
           reviewId: id(o, 'reviewId'),
           setId: id(o, 'setId'),
           title: str(o, 'title', LIMITS.name),
-          leadId: id(o, 'leadId'),
           ...readCriteria(o),
           records,
         },
@@ -343,6 +389,8 @@ export interface MergeCheck {
   /** For a repeated merge: how the new file differs from the one merged before. */
   changed: number;
   removed: number;
+  /** Same decision, other reason for exclusion. */
+  reasons: number;
 }
 
 /** Refuses files that do not belong to this review, and keeps the lead blind until they finish. */
@@ -376,15 +424,18 @@ export function checkMerge(review: Review, file: DecisionFile): MergeCheck {
   const next = new Map(file.judgements.map((j) => [j.recordId, j]));
   let changed = 0;
   let removed = 0;
+  let reasons = 0;
   for (const [key, old] of review.partner) {
     if (!old.decision) continue;
-    const now = next.get(key)?.decision;
-    if (!now) removed++;
-    else if (now !== old.decision) changed++;
+    const now = next.get(key);
+    if (!now?.decision) removed++;
+    else if (now.decision !== old.decision) changed++;
+    else if (now.reason !== old.reason) reasons++;
   }
   return {
     undecided: active.filter((r) => !next.get(r.id)?.decision).length,
     changed,
     removed,
+    reasons,
   };
 }

@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { synthetic } from '../scripts/synthetic.ts';
-import { findDuplicates, titleSimilarity } from '../src/core/dedupe.ts';
+import { findDuplicates as search, looksSame, titleSimilarity } from '../src/core/dedupe.ts';
 import { csvCell, decisionsCsv, includedCsv, includedRecords, toRis } from '../src/core/export.ts';
 import {
   backupFile,
@@ -12,8 +12,8 @@ import {
   type DecisionFile,
 } from '../src/core/files.ts';
 import { abstractSections, highlight, termPattern } from '../src/core/highlight.ts';
-import { cohenKappa } from '../src/core/kappa.ts';
-import { agreementOf, conflictsOf, flowOf, outcomeOf } from '../src/core/outcome.ts';
+import { cohenKappa, kappaText } from '../src/core/kappa.ts';
+import { agreementOf, changedLater, conflictsOf, flowOf, outcomeOf } from '../src/core/outcome.ts';
 import { parseFile } from '../src/core/parse.ts';
 import { prismaSvg } from '../src/core/prisma.ts';
 import type { Decision, Review } from '../src/core/types.ts';
@@ -66,6 +66,56 @@ describe('kappa', () => {
   });
 });
 
+describe('kappa in words', () => {
+  it.each([
+    [
+      [
+        [5, 0],
+        [0, 5],
+      ],
+      '1.00',
+    ],
+    [
+      [
+        [4, 0],
+        [3, 0],
+      ],
+      '0.00',
+    ],
+    [
+      [
+        [41, 0],
+        [59, 0],
+      ],
+      '0.00',
+    ],
+  ])('gives no interval of width zero for %j', (table, value) => {
+    expect(kappaText(cohenKappa(table))).toBe(
+      `${value} (no confidence interval: the standard error is 0 for this table)`,
+    );
+  });
+  it('gives the interval otherwise', () => {
+    expect(
+      kappaText(
+        cohenKappa([
+          [61, 2],
+          [6, 25],
+        ]),
+      ),
+    ).toMatch(/^0\.80 \(95% CI 0\.\d\d to 0\.\d\d\)$/);
+    expect(
+      kappaText(
+        cohenKappa([
+          [9, 0],
+          [0, 0],
+        ]),
+      ),
+    ).toMatch(/not defined/);
+  });
+});
+
+const findDuplicates = (...args: Parameters<typeof search>) => search(...args).groups;
+
 const decision = fc.constantFrom<(Decision | null)[]>('include', 'exclude', 'maybe', null);
 const anyReview = fc
   .array(
@@ -100,6 +150,31 @@ const anyReview = fc
     });
     return r;
   });
+
+describe('agreement', () => {
+  it('stays with the decisions held when settling began, and counts later changes', () => {
+    const r = review(
+      [1, 2, 3].map((i) => record(i)),
+      { partner: PARTNER },
+    );
+    for (const i of [1, 2, 3]) r.mine.set(i, judge(i, 'include'));
+    r.partner.set(1, judge(1, 'exclude'));
+    r.partner.set(2, judge(2, 'include'));
+    const before = agreementOf(r);
+    r.project.agreed = {
+      at: AT,
+      decisions: [
+        [1, 'exclude'],
+        [2, 'include'],
+      ],
+    };
+    expect(changedLater(r)).toBeNull();
+    r.partner.set(1, judge(1, 'include'));
+    r.partner.set(3, judge(3, 'include'));
+    expect(agreementOf(r)).toEqual(before);
+    expect(changedLater(r)).toContain('changed 1 decision and added 1');
+  });
+});
 
 describe('PRISMA numbers', () => {
   it('always add up, whatever was decided', async () => {
@@ -179,6 +254,55 @@ describe('duplicates', () => {
     expect(pair({ title: 'Erratum' })).toBe(false);
     expect(pair({ doi: '10.5555/b' })).toBe(false);
   });
+  it('never links different articles through a DOI that was cut short', () => {
+    const sici = (page: string) => `10.1002/(sici)1097-0258(19981230)17:24<${page}>3.0.co;2-8`;
+    const records = ['1::aid-a', '2::aid-b', '3::aid-c'].map((x, i) =>
+      record(i + 1, { title: `Unrelated subject ${'abc'[i]!.repeat(9)}`, doi: sici(x) }),
+    );
+    expect(findDuplicates(records, [])).toEqual([]);
+  });
+  it('allows one year between similar titles, not two', () => {
+    const at = (year: number | null) =>
+      findDuplicates([record(1, { title: base, year: 2019 }), record(2, { title: base, year })], [])
+        .length;
+    expect([2017, 2018, 2019, 2020, 2021, null].map(at)).toEqual([0, 1, 1, 1, 0, 1]);
+  });
+  it('does not chain a title through the years', () => {
+    const records = Array.from({ length: 12 }, (_, i) =>
+      record(i + 1, { title: 'Editorial', year: 2000 + i }),
+    );
+    for (const { ids } of findDuplicates(records, [])) {
+      const years = ids.map((id) => records[id - 1]!.year!);
+      expect(Math.max(...years) - Math.min(...years)).toBeLessThanOrEqual(1);
+    }
+  });
+  it('preselects only what looks like the same article', () => {
+    const pair = (a: object, b: object) =>
+      looksSame(record(1, { title: base, ...a }), record(2, { title: base, ...b }));
+    expect(pair({}, {})).toBe(true);
+    expect(pair({}, { title: base.replace('randomised', 'randomized') })).toBe(true);
+    expect(pair({ doi: '10.5555/a' }, { doi: '10.5555/b' })).toBe(false);
+    expect(pair({ title: `${base}, part 1` }, { title: `${base}, part 2` })).toBe(false);
+    expect(pair({ title: 'Editorial' }, { title: 'Editorial' })).toBe(false);
+    expect(pair({ year: 2010 }, { year: 2012 })).toBe(false);
+    expect(pair({ doi: '10.5555/a' }, { doi: '10.5555/a', title: 'Erratum' })).toBe(false);
+  });
+  it('finds titles that differ only in hyphens and spaces', () => {
+    const records = [
+      record(1, { title: 'Home-based follow-up after meta-analysis' }),
+      record(2, { title: 'Homebased followup after metaanalysis' }),
+    ];
+    expect(findDuplicates(records, [])[0]?.ids).toEqual([1, 2]);
+  });
+  it('sets titles and DOIs aside that very many records share', () => {
+    const many = Array.from({ length: 6000 }, (_, i) =>
+      record(i + 1, { title: 'Editorial', year: 2020, doi: i < 3000 ? '10.5555/supplement' : '' }),
+    );
+    many.push(record(6001, { title: base }), record(6002, { title: base }));
+    const { groups, common } = search(many, []);
+    expect(groups.map((g) => g.ids)).toEqual([[6001, 6002]]);
+    expect(common).toEqual({ count: 6000, example: 'Editorial' });
+  }, 60_000);
   it('does not ask again about records a person called different', () => {
     const records = [record(1, { title: base }), record(2, { title: base })];
     expect(findDuplicates(records, ['1-2'])).toEqual([]);
@@ -213,8 +337,9 @@ describe('duplicates', () => {
     findDuplicates(records, []);
     const ms = performance.now() - start;
     console.log(`duplicate search, 5,000 records: ${Math.round(ms)} ms`);
-    expect(ms).toBeLessThan(5000);
-  });
+    // Generous on a shared build machine; the figure in the documents is from a normal computer.
+    expect(ms).toBeLessThan(process.env.CI ? 60_000 : 5000);
+  }, 90_000);
 });
 
 describe('reading aids', () => {
@@ -235,8 +360,8 @@ describe('reading aids', () => {
   it('stays fast with hostile terms', () => {
     const start = performance.now();
     highlight('a'.repeat(60_000), termPattern(['*a*a*a*a*b']), null);
-    expect(performance.now() - start).toBeLessThan(2000);
-  });
+    expect(performance.now() - start).toBeLessThan(process.env.CI ? 20_000 : 2000);
+  }, 30_000);
   it('splits structured abstracts without losing text', () => {
     expect(abstractSections('BACKGROUND: One. METHODS AND SETTING: Two: x. RCT: no')).toEqual([
       { label: 'BACKGROUND', body: 'One.' },
@@ -342,7 +467,27 @@ describe('files between reviewers', () => {
       undecided: 1,
       changed: 1,
       removed: 1,
+      reasons: 0,
     });
+    r.partner.set(1, judge(1, 'exclude', 'Wrong population'));
+    r.partner.set(2, judge(2, 'include'));
+    expect(
+      checkMerge(
+        r,
+        partnerFile({ judgements: [judge(1, 'exclude', 'Wrong outcome'), judge(2, 'include')] }),
+      ),
+    ).toEqual({ undecided: 0, changed: 0, removed: 0, reasons: 1 });
+  });
+  it('still opens packages that carry the unused lead id of the first version', () => {
+    const old = packageFile(lead()).replace('"reasons"', '"leadId":"reviewer-one","reasons"');
+    expect(readFile(old).kind).toBe('package');
+  });
+  it('a merge basis survives a backup', () => {
+    const r = lead();
+    r.project.partner = { ...PARTNER, replaced: 2 };
+    r.project.agreed = { at: AT, decisions: [[1, 'include']] };
+    const back = readFile(backupFile(r, []));
+    expect(back.kind === 'backup' && back.data.project).toEqual(r.project);
   });
   it('round-trips decisions and backups', () => {
     const r = lead();

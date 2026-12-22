@@ -1,5 +1,11 @@
-import { emptyReference, type ParseResult } from './parse.ts';
-import { normaliseDoi, normalisePmid, pmidFromUrl, yearOf } from './text.ts';
+import {
+  Collector,
+  emptyReference,
+  type FieldReader,
+  type Fields,
+  type ParseResult,
+} from './parse.ts';
+import { normaliseDoi, normalisePmid, pmidFromNote, pmidFromUrl, yearOf } from './text.ts';
 import type { Reference } from './types.ts';
 
 const TYPES: Record<string, string> = {
@@ -19,8 +25,8 @@ const TYPES: Record<string, string> = {
 class Broken extends Error {}
 
 export function parseBibtex(text: string): ParseResult {
-  const references: Reference[] = [];
-  const warnings: string[] = [];
+  const found = new Collector();
+  const { warnings } = found;
   const strings = new Map<string, string>(
     'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').map((m) => [m, m]),
   );
@@ -32,22 +38,22 @@ export function parseBibtex(text: string): ParseResult {
     const close = m[2] === '{' ? '}' : ')';
     if (type === 'comment') continue;
     const scan = new Scanner(text, start.lastIndex, strings);
-    const fields = new Map<string, string>();
+    const fields: Fields = new Map();
     try {
       if (type === 'preamble') {
         scan.value();
       } else {
         if (type !== 'string') scan.key(close);
         scan.fields(close, fields);
-        if (type === 'string') for (const [k, v] of fields) strings.set(k, v);
-        else references.push(toReference(type, fields));
+        if (type === 'string') for (const [k, v] of fields) strings.set(k, v[0]!);
+        else found.add(fields, (f) => toReference(type, f));
       }
       start.lastIndex = scan.at;
     } catch (error) {
       if (!(error instanceof Broken)) throw error;
       const line = lineAt(m.index);
       if (type !== 'string' && type !== 'preamble') {
-        references.push(toReference(type, fields));
+        found.add(fields, (f) => toReference(type, f));
         warnings.push(
           `Line ${line}: this entry is damaged (${error.message}). Only the fields before the damage were read.`,
         );
@@ -55,11 +61,10 @@ export function parseBibtex(text: string): ParseResult {
       // Continue at the next line that starts an entry, not inside the damaged one.
       const next = /^[ \t]*@\s*[a-z]+\s*[{(]/gim;
       next.lastIndex = text.indexOf('\n', m.index) + 1 || text.length;
-      const found = next.exec(text);
-      start.lastIndex = found ? found.index : text.length;
+      start.lastIndex = next.exec(text)?.index ?? text.length;
     }
   }
-  return { references, warnings };
+  return found.result();
 }
 
 class Scanner {
@@ -85,7 +90,7 @@ class Scanner {
     this.at++;
   }
 
-  fields(close: string, into: Map<string, string>) {
+  fields(close: string, into: Fields) {
     for (;;) {
       this.space();
       const c = this.text[this.at];
@@ -113,7 +118,7 @@ class Scanner {
           throw new Broken(`"${name}" is not closed properly`);
       }
       const key = name.toLowerCase();
-      if (!into.has(key)) into.set(key, value);
+      into.set(key, [...(into.get(key) ?? []), value]);
     }
   }
 
@@ -154,33 +159,52 @@ class Scanner {
   }
 }
 
-function toReference(type: string, f: Map<string, string>): Reference {
-  const get = (...names: string[]) => {
+/** DOIs and links must not go through latex(), which turns "--" into a dash and "~" into a space. */
+const verbatim = (value: string) =>
+  value
+    .replace(/\\textless\b(?:\{\})?\s*/g, '<')
+    .replace(/\\textgreater\b(?:\{\})?\s*/g, '>')
+    .replace(/\\(?=[^a-zA-Z])/g, '')
+    .replace(/[${}]/g, '');
+
+function toReference(type: string, f: FieldReader): Reference {
+  /** The first of these fields that has a value; later ones stay unread and are listed as such. */
+  const text = (...names: string[]) => {
     for (const name of names) {
-      const value = f.get(name);
-      if (value?.trim()) return value;
+      const value = f.one(name);
+      if (value) return latex(value);
     }
     return '';
   };
-  const text = (...names: string[]) => latex(get(...names));
+  const urls = f.peek('url').map(verbatim);
+  const subtitle = text('subtitle');
+  const authors = f.all('author');
   return {
     ...emptyReference(),
     type: TYPES[type] ?? 'GEN',
-    title: text('title') + (f.get('subtitle')?.trim() ? `: ${text('subtitle')}` : ''),
-    abstract: text('abstract'),
-    authors: splitNames(get('author', 'editor')).map(latex),
+    title: text('title') + (subtitle ? `: ${subtitle}` : ''),
+    abstract: latex(f.all('abstract').join(' ')),
+    authors: (authors.length ? authors : f.all('editor')).flatMap(splitNames).map(latex),
     year: yearOf(text('year', 'date')),
     journal: text('journal', 'journaltitle', 'booktitle', 'publisher', 'school'),
     volume: text('volume'),
     issue: text('number', 'issue'),
     pages: text('pages').replace(/\s*[-–]+\s*/g, '-'),
-    doi: normaliseDoi(text('doi')) || (/doi/i.test(get('url')) ? normaliseDoi(text('url')) : ''),
+    doi:
+      f.doi(f.all('doi').map(verbatim)) ||
+      (urls
+        .filter((u) => /doi/i.test(u))
+        .map(normaliseDoi)
+        .find(Boolean) ??
+        ''),
     pmid:
-      normalisePmid(text('pmid')) ||
-      (/pubmed/i.test(get('eprinttype')) ? normalisePmid(text('eprint')) : '') ||
-      pmidFromUrl(get('url')),
-    keywords: text('keywords', 'keyword')
-      .split(/[;,]/)
+      normalisePmid(text('pmid', 'pubmed_id')) ||
+      (/pubmed/i.test(f.peek('eprinttype').join(' ')) ? normalisePmid(text('eprint')) : '') ||
+      (urls.map(pmidFromUrl).find(Boolean) ??
+        f.peek('note', 'annote').map(pmidFromNote).find(Boolean) ??
+        ''),
+    keywords: [...f.all('keywords'), ...f.all('keyword')]
+      .flatMap((k) => latex(k).split(/[;,]/))
       .map((k) => k.trim())
       .filter(Boolean),
   };

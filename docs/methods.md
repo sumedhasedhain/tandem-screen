@@ -21,7 +21,7 @@
 ## Duplicates
 
 DOIs are compared without ASCII letter case, as the
-[DOI Handbook](https://www.doi.org/doi-handbook/HTML/case-insensitivity.html) requires. Titles are
+[DOI name rules](https://www.iana.org/assignments/urn-formal/doi) require. Titles are
 compared after removing case, accents and punctuation. Two titles are a candidate when their word sets
 overlap by at least 0.7 and their character pairs by at least 0.85 (both Sørensen–Dice), with years at
 most one apart or unknown. The thresholds are heuristics chosen on synthetic data. They decide what you
@@ -64,7 +64,8 @@ samples and near ±1. When all decisions of both reviewers fall in one category,
 app says so. The main figure uses two categories (full text or exclude); the figure with maybe as its
 own category is shown below it. Only the independent decisions count, never the resolutions.
 
-The app does not label values as "good" or "poor". The Cochrane Handbook (version 5.1, section 7.2.6)
+The app does not label values as "good" or "poor". The
+[Cochrane Handbook (version 5.1, section 7.2.6)](https://training.cochrane.org/handbook/archive/v5.1/chapter_7/7_2_6_measuring_agreement.htm)
 warns that such cut-points are arbitrary.
 
 ## PRISMA 2020

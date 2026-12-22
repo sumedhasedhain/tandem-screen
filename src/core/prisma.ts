@@ -22,11 +22,14 @@ const short = (s: string) => {
  */
 export function prismaSvg(flow: Flow): string {
   const n = (label: string, value: number) => `${label} (n = ${value})`;
+  const sources = (kind: string) =>
+    flow.sources.filter((s) => s.kind === kind).map((s) => `    ${n(short(s.name), s.count)}`);
   const left1 = [
     'Records identified from:',
     `  ${n('Databases', flow.databases)}`,
+    ...sources('database'),
     `  ${n('Registers', flow.registers)}`,
-    ...flow.sources.map((s) => `    ${n(short(s.name), s.count)}`),
+    ...sources('register'),
   ];
   const right1 = [
     'Records removed before screening:',

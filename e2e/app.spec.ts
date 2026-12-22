@@ -446,6 +446,17 @@ test('works on a phone and in dark colours', async ({ browser }) => {
   await context.close();
 });
 
+test('says so when the browser has no storage to offer', async ({ page }) => {
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => {
+      throw new DOMException('denied', 'SecurityError');
+    };
+  });
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('may be turned off in private windows');
+  problems = problems.filter((p) => !p.includes('denied'));
+});
+
 test('a review can be deleted after asking, and its address then explains itself', async ({
   page,
 }) => {

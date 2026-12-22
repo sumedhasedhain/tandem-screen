@@ -327,7 +327,7 @@ function merged(): View {
   let armed = false;
   let busy = false;
   let unsaved = false;
-  const note = h('textarea', { rows: 2, maxlength: LIMITS.note, id: 'resolution-note' });
+  const note = h('textarea', { rows: 1, maxlength: LIMITS.note, id: 'resolution-note' });
   note.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') desk.querySelector<HTMLElement>('h2')?.focus();
   });

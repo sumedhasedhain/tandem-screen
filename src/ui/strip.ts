@@ -2,7 +2,7 @@ import { activeRecords, conflictsOf } from '../core/outcome.ts';
 import type { Decision, Review } from '../core/types.ts';
 
 const HEIGHT = 58;
-const RAILS = [15, 42];
+const RAILS = [17, 43];
 const REACH = 11;
 
 /**

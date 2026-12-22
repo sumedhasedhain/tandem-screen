@@ -122,7 +122,10 @@ export function screenStage(): View {
       tally,
       listToggle,
       button('Reasons and keywords', () => criteriaDialog(), { class: 'quiet', id: 'criteria' }),
-      button('Keyboard', () => shortcutsDialog(showShortcuts), { class: 'quiet', id: 'keyboard' }),
+      button('Keyboard', () => shortcutsDialog(showShortcuts), {
+        class: 'quiet keyboard',
+        id: 'keyboard',
+      }),
     ),
     listing,
     reading,
@@ -217,7 +220,9 @@ export function screenStage(): View {
     refreshHeader();
     if (focus) {
       article.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true });
-      window.scrollTo(0, 0);
+      // On a phone the head of the page would push each new record out of sight.
+      if (window.innerWidth <= 860) article.scrollIntoView({ block: 'start' });
+      else window.scrollTo(0, 0);
     }
   };
 

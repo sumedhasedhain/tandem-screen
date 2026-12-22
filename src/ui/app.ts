@@ -211,7 +211,21 @@ function header(r: Review): HTMLElement {
         ),
       ),
     ),
-    strip,
+    h(
+      'div',
+      { class: 'rails' },
+      h(
+        'div',
+        { class: 'names' },
+        h('span', {}, project.me.name),
+        h(
+          'span',
+          {},
+          project.partner?.name ?? (project.role === 'lead' ? 'Second, sealed' : 'Lead, sealed'),
+        ),
+      ),
+      strip,
+    ),
   );
 }
 
@@ -281,7 +295,18 @@ async function route() {
   app.review = null;
   app.view = null;
   render();
-  root.replaceChildren(alerts, h('main', { class: 'homepage' }, await homePage()), status);
+  let home: HTMLElement;
+  try {
+    home = await homePage();
+  } catch (error) {
+    root.replaceChildren(alerts);
+    showError(
+      `${explain(error)} tandem-screen keeps your work in the browser’s storage, which may be turned off in private windows.`,
+      button('Try again', () => location.reload()),
+    );
+    return;
+  }
+  root.replaceChildren(alerts, h('main', { class: 'homepage' }, home), status);
   if (id) showError('This review is not in this browser. It may have been deleted.');
 }
 
@@ -309,7 +334,11 @@ export function start() {
   channel.onmessage = async (event: MessageEvent<{ id: string; recordId?: number }>) => {
     const { id, recordId } = event.data;
     if (app.review?.project.id !== id) {
-      if (!app.review) root.querySelector('main')?.replaceChildren(await homePage());
+      // Bring the list up to date, unless someone is filling in the form next to it.
+      const typing = [...root.querySelectorAll<HTMLInputElement>('form input')].some(
+        (i) => i.value,
+      );
+      if (!app.review && !typing) root.querySelector('main')?.replaceChildren(await homePage());
       return;
     }
     if (recordId === undefined) {

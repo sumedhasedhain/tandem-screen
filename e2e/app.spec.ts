@@ -6,6 +6,7 @@ import {
   importFile,
   press,
   repairStorage,
+  ris,
   saved,
   startReview,
   step,
@@ -163,7 +164,11 @@ test('two reviewers, from import to a settled report', async ({ page, browser })
   // A backup opens as a separate, complete copy.
   const backup = await saved(page, 'Save backup');
   await page.getByRole('link', { name: 'All reviews' }).click();
+  expect(backup.name).toContain('private-backup');
   await page.locator('#open-file').setInputFiles(backup.file);
+  await expect(page.getByRole('dialog')).toContainText('you are no longer blind');
+  await accessible(page);
+  await page.getByRole('button', { name: 'I am Reviewer 1, open it' }).click();
   await step(page, 'Report');
   expect(await page.locator('.figure').textContent()).toBe(text);
   await page.getByRole('link', { name: 'All reviews' }).click();
@@ -198,7 +203,7 @@ test('a failed write keeps the decision on screen until it is saved', async ({ p
   await breakStorage(page);
   await page.keyboard.press('2');
   const alert = page.getByRole('alert');
-  await expect(alert).toContainText('“Exclude: Wrong intervention” is NOT saved.');
+  await expect(alert).toContainText('NOT saved: “Exclude: Wrong intervention”.');
   await expect(alert).toContainText('no storage left');
   await expect(page.getByText('Record 1 of 3', { exact: true })).toBeVisible();
   await accessible(page);
@@ -221,12 +226,12 @@ test('a failed write keeps the decision on screen until it is saved', async ({ p
   await breakStorage(page);
   await page.keyboard.press('n');
   await page.keyboard.type('keep me');
-  await expect(alert).toContainText('Your note is NOT saved');
+  await expect(alert).toContainText('NOT saved: your note');
   await expect(page.locator('.alert')).toBeVisible();
   await page.locator('.alert').evaluate((e) => (e.id = 'first-alert'));
   await page.getByRole('link', { name: 'Report' }).click();
   await expect(page.locator('#first-alert')).toHaveCount(0);
-  await expect(alert).toContainText('Your note is NOT saved');
+  await expect(alert).toContainText('NOT saved: your note');
   await expect(page.locator('#note')).toHaveValue('keep me');
   expect(page.url()).toContain('/screen');
   await repairStorage(page);
@@ -234,6 +239,55 @@ test('a failed write keeps the decision on screen until it is saved', async ({ p
   await expect(page.locator('.alert')).toHaveCount(0);
   await page.reload();
   await expect(page.locator('#note')).toHaveValue('keep me');
+});
+
+for (const recovered of [false, true])
+  test(`a note cannot hide a failed decision (storage ${recovered ? 'back' : 'still broken'})`, async ({
+    page,
+  }) => {
+    await startReview(page, 3);
+    await step(page, 'Screen');
+    await breakStorage(page);
+    await page.keyboard.press('2');
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('NOT saved: “Exclude: Wrong intervention”.');
+    if (recovered) await repairStorage(page);
+    await page.locator('#note').fill('typed later');
+    if (recovered) await expect(page.getByText('Note saved')).toBeVisible();
+    else await expect(alert).toContainText('“Exclude: Wrong intervention” and your note.');
+    await expect(alert).toContainText('NOT saved: “Exclude: Wrong intervention”');
+    const backup = await saved(page, 'Save a backup file with it');
+    expect((JSON.parse(backup.text) as { mine: unknown[] }).mine).toMatchObject([
+      { decision: 'exclude', reason: 'Wrong intervention', note: 'typed later' },
+    ]);
+    if (!recovered) await repairStorage(page);
+    await alert.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByText('Record 2 of 3', { exact: true })).toBeVisible();
+    await page.reload();
+    await press(page, 'k');
+    await expect(page.locator('.verdict')).toContainText('Exclude: Wrong intervention');
+    await expect(page.locator('#note')).toHaveValue('typed later');
+  });
+
+test('a double click acts once', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Title of the review').fill('Balance review');
+  await page.getByLabel('Your name').fill('Ana');
+  await page.getByRole('button', { name: 'Start review' }).dblclick();
+  await page.locator('#import-file').setInputFiles({
+    name: 'search.ris',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(ris(300)),
+  });
+  await page.getByRole('button', { name: 'Add 300 records' }).evaluate((b: HTMLButtonElement) => {
+    b.click();
+    b.click();
+    b.form!.requestSubmit();
+  });
+  await expect(page.getByText('300 records imported, 0 removed')).toBeVisible();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await page.getByRole('link', { name: 'All reviews' }).click();
+  await expect(page.locator('.reviews li')).toHaveCount(1);
 });
 
 test('two tabs never overwrite each other', async ({ page, context }) => {

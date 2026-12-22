@@ -27,8 +27,34 @@ export function add(el: Element, ...children: Child[]) {
       el.append(typeof c === 'number' ? String(c) : c);
 }
 
+/**
+ * Ignores a second click or Enter while the first one is still being carried out. With `stay`, a
+ * successful action (one that resolves to true) is never repeated, because the page is on its way out.
+ */
+export function guard(action: () => unknown, stay = false): () => Promise<void> {
+  let running = false;
+  return async () => {
+    if (running) return;
+    running = true;
+    let result: unknown;
+    try {
+      result = await action();
+    } finally {
+      running = stay && result === true;
+    }
+  };
+}
+
 export const button = (label: Child, onclick: () => unknown, props: Props = {}) =>
-  h('button', { type: 'button', onclick, ...props }, label);
+  h('button', { type: 'button', onclick: guard(onclick), ...props }, label);
+
+export function onSubmit(action: () => unknown, stay = false): (event: Event) => void {
+  const run = guard(action, stay);
+  return (event) => {
+    event.preventDefault();
+    void run();
+  };
+}
 
 export const plural = (n: number, one: string, many = one + 's') =>
   `${n.toLocaleString('en')} ${n === 1 ? one : many}`;

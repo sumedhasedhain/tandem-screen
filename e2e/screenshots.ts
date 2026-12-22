@@ -91,4 +91,10 @@ test('screenshots', async ({ page, browser }) => {
   await page.getByRole('link', { name: 'All reviews' }).click();
   await expect(page.locator('.reviews li')).toHaveCount(1);
   await shot(page, 'reviews');
+  await page.getByRole('link', { name: /Sample/ }).click();
+  await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Save backup' }).click(),
+  ]);
+  await page.screenshot({ path: 'test-results/backup-message.png' });
 });

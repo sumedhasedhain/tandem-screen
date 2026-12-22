@@ -1,10 +1,10 @@
-import { readFile, type Package } from '../core/files.ts';
+import { readFile, type Backup, type Package } from '../core/files.ts';
 import { decode } from '../core/text.ts';
 import { parseFile } from '../core/parse.ts';
 import { LIMITS, UserError } from '../core/types.ts';
 import * as db from '../db.ts';
 import { announce, attempt, go, say } from './app.ts';
-import { add, button, dialog, h, plural, when } from './dom.ts';
+import { add, button, dialog, guard, h, onSubmit, plural, when } from './dom.ts';
 
 export const field = (label: string, input: HTMLElement, hint?: string) =>
   h('label', { class: 'field' }, h('span', {}, label), input, hint ? h('small', {}, hint) : null);
@@ -54,15 +54,16 @@ export async function homePage(): Promise<HTMLElement> {
   const create = h(
     'form',
     {
-      onsubmit: (event) => {
-        event.preventDefault();
-        void attempt(async () => {
-          const project = await db.createProject(title.value.trim(), name.value.trim());
-          askToPersist();
-          announce(project.id);
-          go(project.id);
-        });
-      },
+      onsubmit: onSubmit(
+        () =>
+          attempt(async () => {
+            const project = await db.createProject(title.value.trim(), name.value.trim());
+            askToPersist();
+            announce(project.id);
+            go(project.id);
+          }),
+        true,
+      ),
     },
     h('h2', {}, 'Start a review'),
     field('Title of the review', title),
@@ -117,7 +118,11 @@ export async function homePage(): Promise<HTMLElement> {
         ),
         h('h2', {}, 'Try the sample'),
         h('p', {}, '114 invented records about fall prevention, from three made-up exports.'),
-        button('Open sample review', () => attempt(openSample)),
+        h(
+          'button',
+          { type: 'button', onclick: guard(() => attempt(openSample), true) },
+          'Open sample review',
+        ),
       ),
     ),
     await storageNote(),
@@ -184,10 +189,37 @@ async function openFile(chosen: File) {
     await askName(file.data);
     return;
   }
-  const project = await db.restoreBackup(file.data);
-  askToPersist();
-  announce(project.id);
-  go(project.id, 'screen');
+  confirmRestore(file.data);
+}
+
+/** A backup shows its owner's decisions, so it must not be opened by the other reviewer by mistake. */
+function confirmRestore(data: Backup) {
+  const { me, role, title } = data.project;
+  dialog('Open this private backup?', (close) => [
+    h(
+      'p',
+      {},
+      `It belongs to ${me.name}, the ${role === 'lead' ? 'lead' : 'second'} reviewer of “${title}”, and shows their decisions.`,
+    ),
+    h(
+      'p',
+      { class: 'warning' },
+      'If you are the other reviewer, stop here, or you are no longer blind. Ask for the reviewer package instead.',
+    ),
+    h(
+      'div',
+      { class: 'actions' },
+      button(`I am ${me.name}, open it`, () =>
+        attempt(async () => {
+          const project = await db.restoreBackup(data);
+          askToPersist();
+          announce(project.id);
+          go(project.id, 'screen');
+        }).then(close),
+      ),
+      button('Do not open it', close, { class: 'primary' }),
+    ),
+  ]);
 }
 
 async function askName(data: Package) {
@@ -203,15 +235,14 @@ async function askName(data: Package) {
       h(
         'form',
         {
-          onsubmit: (event) => {
-            event.preventDefault();
-            void attempt(async () => {
+          onsubmit: onSubmit(() =>
+            attempt(async () => {
               const project = await db.openPackage(data, name.value.trim());
               askToPersist();
               announce(project.id);
               go(project.id, 'screen');
-            }).then(close);
-          },
+            }).then(close),
+          ),
         },
         h(
           'p',

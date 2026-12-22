@@ -55,8 +55,13 @@ export const review = (): Review => {
   return app.review;
 };
 
-export function say(text: string) {
+let hide = 0;
+/** Announces something. It is also shown for a moment, unless the page already makes it plain. */
+export function say(text: string, visible = true) {
   status.textContent = text;
+  status.classList.toggle('shown', visible);
+  clearTimeout(hide);
+  if (visible) hide = window.setTimeout(() => status.classList.remove('shown'), 8000);
 }
 
 export function clearError() {
@@ -142,7 +147,7 @@ export async function saveBackup(source: Review = review()) {
   }
   const at = new Date().toISOString();
   download(
-    fileName(source.project.title, `backup-${at.slice(0, 10)}.json`),
+    fileName(source.project.title, `private-backup-${at.slice(0, 10)}.json`),
     'application/json',
     backupFile(source, history),
   );
@@ -150,7 +155,7 @@ export async function saveBackup(source: Review = review()) {
   await db.markBackup(source.project.id, at).catch(() => undefined);
   refreshHeader();
   say(
-    'Backup saved to your downloads. It holds your decisions, so do not send it to the other reviewer.',
+    'Backup saved to your downloads. It shows your decisions, so never send it to the other reviewer.',
   );
 }
 
@@ -194,7 +199,9 @@ function header(r: Review): HTMLElement {
         h(
           'span',
           { class: 'muted' },
-          project.lastBackupAt ? `Backup: ${when(project.lastBackupAt)}` : 'No backup yet',
+          project.lastBackupAt
+            ? `Private backup saved ${when(project.lastBackupAt)}`
+            : 'No backup yet',
         ),
         button('Save backup', () => saveBackup(), { class: 'quiet', id: 'save-backup' }),
       ),

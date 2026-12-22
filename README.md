@@ -33,6 +33,8 @@ It is for students and small teams who cannot pay for a hosted tool or may not u
 | ---------------------------------------------- | ------------------------------------------------------------- |
 | ![Duplicates](docs/screenshots/duplicates.png) | ![A conflict between reviewers](docs/screenshots/compare.png) |
 
+![Agreement: 88.5% and kappa 0.77 with its interval, and the table behind it](docs/screenshots/agreement.png)
+
 | Report                                              | Phone                                                                          |
 | --------------------------------------------------- | ------------------------------------------------------------------------------ |
 | ![PRISMA flow diagram](docs/screenshots/report.png) | <img src="docs/screenshots/mobile.png" width="260" alt="Screening on a phone"> |

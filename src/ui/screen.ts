@@ -64,8 +64,16 @@ export function screenStage(): View {
     );
   let armed = false;
   let busy = false;
-  /** A write that failed. It stays here, with the person's input, until it is saved or dropped. */
-  let failed = false;
+  // Writes that failed. A decision and a note can both be waiting, and neither may hide the other.
+  let failedDecision: {
+    record: Rec;
+    decision: Decision | null;
+    reason: string;
+    undoing: boolean;
+  } | null = null;
+  let failedNote = false;
+  let lastError: unknown;
+  const failed = () => failedDecision !== null || failedNote;
   /** The note as this tab last knew it on disk, to tell typing here from a change elsewhere. */
   let noteBase = '';
 
@@ -233,40 +241,59 @@ export function screenStage(): View {
     announce(p.id, r.id);
   };
 
-  /** Keeps the input on screen after a failed write and offers ways out that lose nothing. */
-  const holdOn = (
-    error: unknown,
-    what: string,
-    change: db.JudgementChange,
-    r: Rec,
-    again: () => Promise<void>,
-  ) => {
-    failed = true;
-    const withChange = () => {
-      const old = mine(r);
-      const copy = { ...review(), mine: new Map(review().mine) };
-      copy.mine.set(r.id, {
-        recordId: r.id,
-        decision: null,
-        reason: '',
-        note: '',
-        ...old,
-        ...change,
-        at: new Date().toISOString(),
-      });
-      return saveBackup(copy);
-    };
+  /** Shows everything that is not on disk yet, with ways out that lose nothing. */
+  const showFailure = (error: unknown) => {
+    lastError = error;
+    const what = [
+      failedDecision &&
+        (failedDecision.decision ? `“${verdict(failedDecision)}”` : 'the undone decision'),
+      failedNote && 'your note',
+    ].filter(Boolean);
     showError(
-      `${what} is NOT saved. ${explain(error)} You stay on this record until it is.`,
-      button('Try again', () => again(), { class: 'primary' }),
-      button('Save a backup file with it', withChange),
+      `NOT saved: ${what.join(' and ')}. ${explain(error)} You stay on this record until it is saved.`,
+      button('Try again', () => retry(), { class: 'primary' }),
+      button('Save a backup file with it', () => backupWithPending()),
       button('Drop it', () => {
-        failed = false;
+        failedDecision = null;
+        failedNote = false;
         clearError();
-        note.value = noteBase = mine(r)?.note ?? '';
+        note.value = noteBase = mine(current())?.note ?? '';
+        noteState.textContent = '';
         showVerdict();
       }),
     );
+  };
+  const settleAlert = () => {
+    if (failed()) showFailure(lastError);
+    else clearError();
+  };
+
+  const backupWithPending = () => {
+    const r = current();
+    const copy = { ...review(), mine: new Map(review().mine) };
+    const shown = failedDecision ?? mine(r);
+    copy.mine.set(r.id, {
+      recordId: r.id,
+      decision: shown?.decision ?? null,
+      reason: shown?.reason ?? '',
+      note: note.value,
+      at: new Date().toISOString(),
+    });
+    return saveBackup(copy);
+  };
+
+  const retry = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      if (failedNote) await saveNote();
+      const f = failedDecision;
+      if (failedNote || !f) return;
+      if (await write(f.record, f.decision, f.reason, f.undoing))
+        advance(f.record, f.decision, f.reason);
+    } finally {
+      busy = false;
+    }
   };
 
   /** Takes over a note written in another tab. Text typed here meanwhile is kept below it. */
@@ -296,14 +323,15 @@ export function screenStage(): View {
             joinNote(error.current?.note ?? '');
           }
         }
-        if (failed) {
-          failed = false;
-          clearError();
+        if (failedNote) {
+          failedNote = false;
+          settleAlert();
         }
         noteState.textContent = 'Note saved';
       } catch (error) {
         noteState.textContent = 'Not saved';
-        holdOn(error, 'Your note', { note: note.value }, r, saveNote);
+        failedNote = true;
+        showFailure(error);
       } finally {
         noteRun = null;
       }
@@ -317,7 +345,7 @@ export function screenStage(): View {
       await noteRun;
       if (note.value !== (mine(current())?.note ?? '')) await saveNote();
     }
-    return !failed;
+    return !failed();
   };
 
   const write = async (
@@ -326,43 +354,29 @@ export function screenStage(): View {
     reason: string,
     undoing = false,
   ): Promise<boolean> => {
-    const attempt = async (): Promise<boolean> => {
-      try {
-        const old = mine(r);
-        const before = { decision: old?.decision ?? null, reason: old?.reason ?? '' };
-        await store(r, { decision, reason });
-        if (!undoing) state.undo.push({ recordId: r.id, before });
-        failed = false;
-        clearError();
-        return true;
-      } catch (error) {
-        if (error instanceof db.StaleError) {
-          failed = false;
-          if (error.current) review().mine.set(r.id, error.current);
-          else review().mine.delete(r.id);
-          showVerdict();
-          showError(
-            `Another tab already recorded “${verdict(error.current)}” for this record. Nothing was overwritten. Decide again if you want to change it.`,
-          );
-          return false;
-        }
-        holdOn(
-          error,
-          decision ? `“${verdict({ decision, reason })}”` : 'The undo',
-          { decision, reason },
-          r,
-          async () => {
-            if (busy) return;
-            busy = true;
-            const ok = await attempt();
-            busy = false;
-            if (ok) advance(r, decision, reason);
-          },
+    try {
+      const old = mine(r);
+      const before = { decision: old?.decision ?? null, reason: old?.reason ?? '' };
+      await store(r, { decision, reason });
+      if (!undoing) state.undo.push({ recordId: r.id, before });
+      failedDecision = null;
+      settleAlert();
+      return true;
+    } catch (error) {
+      if (error instanceof db.StaleError) {
+        failedDecision = null;
+        if (error.current) review().mine.set(r.id, error.current);
+        else review().mine.delete(r.id);
+        showVerdict();
+        showError(
+          `Another tab already recorded “${verdict(error.current)}” for this record. Nothing was overwritten. Decide again if you want to change it.`,
         );
         return false;
       }
-    };
-    return attempt();
+      failedDecision = { record: r, decision, reason, undoing };
+      showFailure(error);
+      return false;
+    }
   };
 
   const advance = (r: Rec, decision: Decision | null, reason: string) => {
@@ -379,17 +393,17 @@ export function screenStage(): View {
       // Nothing is open any more: stay in list order, and say what comes next at the end.
       at = Math.min(from + 1, records.length - 1);
       show(true);
-      say(`${done}All ${records.length} records are decided.`);
+      say(`${done}All ${records.length} records are decided.`, false);
       finished();
       return;
     }
     at = next;
     show(true);
-    say(`${done}Now record ${at + 1} of ${records.length}.`);
+    say(`${done}Now record ${at + 1} of ${records.length}.`, false);
   };
 
   const decide = async (decision: Decision, reason: string) => {
-    if (busy || frozen || failed) return;
+    if (busy || frozen || failed()) return;
     busy = true;
     try {
       const r = current();
@@ -402,7 +416,7 @@ export function screenStage(): View {
   };
 
   const undo = async () => {
-    if (busy || frozen || failed) return;
+    if (busy || frozen || failed()) return;
     busy = true;
     try {
       const last = state.undo.at(-1);
@@ -447,7 +461,7 @@ export function screenStage(): View {
     if (armed) return decide('exclude', '');
     armed = true;
     showVerdict();
-    say('Exclude: choose a reason by number, or press E again for no reason. Esc cancels.');
+    say('Exclude: choose a reason by number, or press E again for no reason. Esc cancels.', false);
     return undefined;
   };
 
@@ -624,7 +638,7 @@ export function screenStage(): View {
     element,
     key,
     leave: settled,
-    dirty: () => failed || noteRun !== null,
+    dirty: () => failed() || noteRun !== null,
     shown: () => {
       app.current = at;
       redrawStrip();

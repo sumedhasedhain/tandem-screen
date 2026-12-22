@@ -1,7 +1,7 @@
 import { LIMITS } from '../core/types.ts';
 import * as db from '../db.ts';
 import { app, change, review } from './app.ts';
-import { button, dialog, h } from './dom.ts';
+import { button, dialog, h, onSubmit } from './dom.ts';
 import { field } from './home.ts';
 
 const lines = (value: string, max: number) =>
@@ -25,9 +25,8 @@ export async function criteriaDialog() {
       h(
         'form',
         {
-          onsubmit: (event) => {
-            event.preventDefault();
-            void change(
+          onsubmit: onSubmit(() =>
+            change(
               () =>
                 db.saveCriteria(p.id, {
                   reasons: lines(reasons.value, LIMITS.reasons),
@@ -35,8 +34,8 @@ export async function criteriaDialog() {
                   excludeTerms: lines(exclude.value, LIMITS.terms),
                 }),
               'Reasons and keywords saved.',
-            ).then(close);
-          },
+            ).then(close),
+          ),
         },
         field(
           'Reasons to exclude',

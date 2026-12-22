@@ -21,7 +21,8 @@ is stored, so totals cannot drift from the decisions.
 1. **A decision is one transaction.** It reads the stored row, compares it with what the tab was
    showing, and writes the row and the log entry together, with `durability: 'strict'`.
 2. **The page moves on only after `complete`.** If the write fails, the record and the choice stay on
-   screen, with "Try again" and "Save a backup file with it", which is built from memory.
+   screen, with "Try again" and "Save a backup file with it", which is built from memory. A failed decision and a failed note are
+   tracked separately, so saving one cannot hide the other.
 3. **Another tab cannot be overwritten.** Tabs tell each other about changes through a
    BroadcastChannel. If a message is missed, the comparison in step 1 refuses the write and the page
    shows the other tab's decision. Notes from two tabs are joined.
@@ -49,6 +50,8 @@ refuses unknown values, wrong types and oversized lists.
 - The second reviewer's copy has no function that loads another person's decisions.
 - `checkMerge` refuses the second reviewer's file while the lead has undecided records. It runs again
   inside the transaction that stores the decisions.
+- A backup does show its owner's decisions. Its file name says private, and opening one asks first,
+  with a warning for the other reviewer.
 - After the merge the lead's own decisions are read-only, so agreement is measured on independent
   judgements. Resolutions are stored separately.
 

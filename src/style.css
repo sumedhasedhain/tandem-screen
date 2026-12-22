@@ -280,6 +280,20 @@ main {
 }
 .status {
   position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 3;
+  max-width: min(560px, calc(100vw - 28px));
+  width: max-content;
+  padding: 10px 16px;
+  translate: -50% 0;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--desk);
+  pointer-events: none;
+}
+.status:not(.shown) {
+  padding: 0;
   width: 1px;
   height: 1px;
   overflow: hidden;

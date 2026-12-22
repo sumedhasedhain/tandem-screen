@@ -3,7 +3,7 @@ import { decode, detectEncoding, type Encoding } from '../core/text.ts';
 import { LIMITS, UserError } from '../core/types.ts';
 import * as db from '../db.ts';
 import { attempt, change, duplicateGroups, go, review, undecided, type View } from './app.ts';
-import { add, button, dialog, h, plural } from './dom.ts';
+import { add, button, dialog, h, onSubmit, plural } from './dom.ts';
 import { field } from './home.ts';
 import { criteriaDialog } from './criteria.ts';
 
@@ -222,18 +222,17 @@ async function preview(file: File): Promise<void> {
         h(
           'form',
           {
-            onsubmit: (event) => {
-              event.preventDefault();
+            onsubmit: onSubmit(() => {
               const info = {
                 source: source.value.trim() || file.name,
                 kind: kind.value as 'database' | 'register',
                 fileName: file.name.slice(0, 400),
               };
-              void change(
+              return change(
                 () => db.addImport(review().project.id, info, parsed.references),
                 `${plural(parsed.references.length, 'record')} added from ${info.source}.`,
               ).then(close);
-            },
+            }),
           },
           result,
           field('Source', source, 'Named in the PRISMA flow diagram.'),

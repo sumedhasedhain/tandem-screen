@@ -173,7 +173,7 @@ function exchange(): View {
     else if (p.setId)
       gate.replaceChildren(
         button('Save the package again', share),
-        ' The record list is fixed. Every copy of the package is the same.',
+        ' The record list is fixed. The package never holds anything about your screening.',
       );
     else
       gate.replaceChildren(
@@ -459,6 +459,7 @@ function merged(): View {
         next === undefined
           ? 'Saved. Every conflict is settled.'
           : `Saved. Now conflict ${at + 1} of ${conflicts.length}.`,
+        false,
       );
     } catch (error) {
       if (error instanceof db.StaleError) {
@@ -483,7 +484,7 @@ function merged(): View {
     armed = true;
     desk.querySelector('.bar')?.classList.add('armed');
     desk.querySelector('.decide.exclude')?.setAttribute('aria-expanded', 'true');
-    say('Exclude: choose a reason by number, or press E again for no reason. Esc cancels.');
+    say('Exclude: choose a reason by number, or press E again for no reason. Esc cancels.', false);
     return undefined;
   };
   const typedNote = () =>

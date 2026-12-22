@@ -1,0 +1,11 @@
+{
+  "name": "tandem-screen",
+  "short_name": "tandem-screen",
+  "description": "Two-reviewer title and abstract screening, kept in your browser.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e9edec",
+  "theme_color": "#17262b",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

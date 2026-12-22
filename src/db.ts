@@ -460,3 +460,10 @@ export const saveResolution = (
       return next;
     },
   );
+
+export const getJudgement = (id: string, recordId: number) =>
+  transact(
+    ['mine'],
+    'readonly',
+    async (store) => (await wait(store('mine').get([id, recordId]))) as Judgement | undefined,
+  );

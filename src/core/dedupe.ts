@@ -18,23 +18,20 @@ const CERTAIN_SIMILARITY = 0.9;
 
 export const pairKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
-function bigrams(key: string): Map<string, number> {
-  const out = new Map<string, number>();
-  for (let i = 0; i < key.length - 1; i++) {
-    const g = key.slice(i, i + 2);
-    out.set(g, (out.get(g) ?? 0) + 1);
-  }
-  return out;
+/** Every pair of neighbouring characters as one sorted number each, for a fast comparison. */
+function bigrams(key: string): Uint32Array {
+  const out = new Uint32Array(Math.max(0, key.length - 1));
+  for (let i = 0; i < out.length; i++) out[i] = key.charCodeAt(i) * 65536 + key.charCodeAt(i + 1);
+  return out.sort();
 }
+
+const dice = (a: Uint32Array, b: Uint32Array) => (2 * sharedCount(a, b)) / (a.length + b.length);
 
 /** Sørensen–Dice coefficient on character pairs of the normalised titles, from 0 to 1. */
 export function titleSimilarity(a: string, b: string): number {
   if (a === b) return a ? 1 : 0;
   if (a.length < 2 || b.length < 2) return 0;
-  const left = bigrams(a);
-  let shared = 0;
-  for (const [g, n] of bigrams(b)) shared += Math.min(n, left.get(g) ?? 0);
-  return (2 * shared) / (a.length + b.length - 2);
+  return dice(bigrams(a), bigrams(b));
 }
 
 export function findDuplicates(
@@ -126,6 +123,20 @@ export function findDuplicates(
     .sort((a, b) => a.ids[0]! - b.ids[0]!);
 }
 
+/** How many numbers two sorted lists share; repeated numbers count as often as in both. */
+function sharedCount(a: Uint32Array, b: Uint32Array, need = 0): number {
+  let shared = 0;
+  for (let i = 0, j = 0; i < a.length && j < b.length;) {
+    if (shared + Math.min(a.length - i, b.length - j) < need) return 0;
+    const x = a[i]!;
+    const y = b[j]!;
+    if (x === y) shared++;
+    if (x <= y) i++;
+    if (y <= x) j++;
+  }
+  return shared;
+}
+
 /**
  * Prefix filtering: if two word sets overlap by at least TOKEN_OVERLAP, they must share a word
  * among the rarest few of each, so only those words need an index. No qualifying pair is missed.
@@ -134,37 +145,41 @@ function* similarTitles(
   records: readonly Rec[],
   keys: ReadonlyMap<number, string>,
 ): Generator<[number, number, number]> {
-  const words = new Map<number, string[]>();
   const frequency = new Map<string, number>();
-  for (const r of records) {
-    const set = [...new Set(keys.get(r.id)!.split(' ').filter(Boolean))];
-    words.set(r.id, set);
-    for (const w of set) frequency.set(w, (frequency.get(w) ?? 0) + 1);
-  }
-  const index = new Map<string, number[]>();
-  for (const r of records) {
-    const set = words
-      .get(r.id)!
-      .sort((a, b) => frequency.get(a)! - frequency.get(b)! || (a < b ? -1 : 1));
-    if (!set.length) continue;
-    const least = Math.ceil((set.length * TOKEN_OVERLAP) / (2 - TOKEN_OVERLAP) - 1e-9);
-    const mine = new Set(set);
-    const candidates = new Set<number>();
-    for (const w of set.slice(0, set.length - least + 1)) {
-      const ids = index.get(w) ?? [];
-      for (const id of ids) candidates.add(id);
-      ids.push(r.id);
-      index.set(w, ids);
-    }
-    for (const id of candidates) {
-      const other = words.get(id)!;
-      const need = (TOKEN_OVERLAP * (set.length + other.length)) / 2 - 1e-9;
-      if (Math.min(set.length, other.length) < need) continue;
-      let shared = 0;
-      for (const w of other) if (mine.has(w)) shared++;
-      if (shared < need) continue;
-      const score = titleSimilarity(keys.get(id)!, keys.get(r.id)!);
-      if (score >= TITLE_SIMILARITY) yield [id, r.id, score];
+  const split = records.map((r) => new Set(keys.get(r.id)!.split(' ').filter(Boolean)));
+  for (const set of split) for (const w of set) frequency.set(w, (frequency.get(w) ?? 0) + 1);
+  // Words become numbers in order of frequency, so each title is a sorted list, rarest word first.
+  const rank = new Map(
+    [...frequency].sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1)).map(([w], i) => [w, i]),
+  );
+  const words = split.map((set) => Uint32Array.from(set, (w) => rank.get(w)!).sort());
+  const pairs = new Map<number, Uint32Array>();
+  const pairsOf = (i: number) => {
+    let found = pairs.get(i);
+    if (!found) pairs.set(i, (found = bigrams(keys.get(records[i]!.id)!)));
+    return found;
+  };
+
+  const index = new Map<number, number[]>();
+  const checkedFor = new Int32Array(records.length).fill(-1);
+  for (let i = 0; i < records.length; i++) {
+    const mine = words[i]!;
+    if (!mine.length) continue;
+    const least = Math.ceil((mine.length * TOKEN_OVERLAP) / (2 - TOKEN_OVERLAP) - 1e-9);
+    for (const w of mine.subarray(0, mine.length - least + 1)) {
+      const others = index.get(w) ?? [];
+      for (const j of others) {
+        if (checkedFor[j] === i) continue;
+        checkedFor[j] = i;
+        const other = words[j]!;
+        const need = (TOKEN_OVERLAP * (mine.length + other.length)) / 2 - 1e-9;
+        if (sharedCount(mine, other, need) < need) continue;
+        const [a, b] = [records[j]!.id, records[i]!.id];
+        const score = keys.get(a) === keys.get(b) ? 1 : dice(pairsOf(j), pairsOf(i));
+        if (score >= TITLE_SIMILARITY) yield [a, b, score];
+      }
+      others.push(i);
+      index.set(w, others);
     }
   }
 }

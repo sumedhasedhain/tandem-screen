@@ -26,6 +26,11 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Sent when the person chooses the new version; otherwise it waits until every tab is closed.
+self.addEventListener('message', (event) => {
+  if (event.data === 'use-now') event.waitUntil(self.skipWaiting());
+});
+
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;

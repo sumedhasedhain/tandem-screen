@@ -5,7 +5,9 @@ export default defineConfig({
   testMatch: '*.spec.ts',
   workers: 1,
   forbidOnly: !!process.env.CI,
-  timeout: 60_000,
+  // Build machines are slow; these are limits for hanging, not measurements.
+  timeout: process.env.CI ? 240_000 : 60_000,
+  expect: { timeout: process.env.CI ? 30_000 : 5_000 },
   reporter: process.env.CI ? 'github' : 'list',
   use: {
     baseURL: 'http://localhost:4211',

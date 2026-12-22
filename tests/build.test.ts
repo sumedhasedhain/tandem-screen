@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
 import { build } from 'vite';
-import config from '../vite.config.ts';
+import config, { serviceWorker } from '../vite.config.ts';
 
 const root = resolve(import.meta.dirname, '..');
 const work = mkdtempSync(join(tmpdir(), 'tandem-build-'));
@@ -43,4 +43,7 @@ it('gives a new offline version for a change in any shipped file', async () => {
     },
   ];
   for (const change of changed) expect((await worker(change)).version).not.toBe(version);
+  const folder = join(work, 'dist');
+  const [a, b] = ['', '//'].map((x) => serviceWorker(folder, `__VERSION__${x}`).slice(0, 12));
+  expect(a).not.toBe(b);
 }, 120_000);

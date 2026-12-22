@@ -235,7 +235,7 @@ test('a failed write keeps the decision on screen until it is saved', async ({ p
   await expect(page.locator('#first-alert')).toHaveCount(0);
   await expect(alert).toContainText('NOT saved: your note');
   await expect(page.locator('#note')).toHaveValue('keep me');
-  expect(page.url()).toContain('/screen');
+  await expect(page).toHaveURL(/\/screen$/);
   await repairStorage(page);
   await alert.getByRole('button', { name: 'Try again' }).click();
   await expect(page.locator('.alert')).toHaveCount(0);
@@ -668,7 +668,7 @@ test('doubtful duplicates are shown but not ticked', async ({ page }) => {
   await page.getByRole('button', { name: 'Add 27 records' }).click();
   await step(page, 'Duplicates');
   await expect(page.locator('.group')).toHaveCount(1);
-  await expect(page.getByText(/^25 records share their title/)).toContainText('“Editorial”');
+  await expect(page.getByText(/^25 records have a title/)).toContainText('“Editorial”');
   const box = page.getByRole('checkbox', { name: 'Same record as the kept one' });
   await expect(box).not.toBeChecked();
   await expect(page.getByRole('button', { name: 'Tick the records' })).toBeDisabled();
@@ -678,8 +678,11 @@ test('doubtful duplicates are shown but not ticked', async ({ page }) => {
   await expect(page.getByText('1 record removed as duplicate')).toBeVisible();
 });
 
-test('offers a new version and changes to it only when asked', async ({ page }) => {
+test('offers a new version and changes to it only when asked', async ({ page, context }) => {
   const file = 'dist/sw.js';
+  const other = await context.newPage();
+  watch(other);
+  await other.goto('/');
   const before = readFileSync(file, 'utf8');
   await page.goto('/');
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
@@ -691,6 +694,7 @@ test('offers a new version and changes to it only when asked', async ({ page }) 
     // What happens when someone comes back to a tab that stayed open.
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(page.locator('.update')).toContainText('A new version');
+    await expect(other.locator('.update')).toContainText('A new version');
     await accessible(page);
     const caches = () => page.evaluate(() => window.caches.keys());
     expect(await caches()).toHaveLength(2);
@@ -700,6 +704,12 @@ test('offers a new version and changes to it only when asked', async ({ page }) 
     ]);
     await expect(page.locator('.update')).toHaveCount(0);
     await expect.poll(caches).toEqual(['tandem-screen-000000000000']);
+    // The other tab was left alone, and its button still works.
+    await Promise.all([
+      other.waitForEvent('load'),
+      other.getByRole('button', { name: 'Reload and use it' }).click(),
+    ]);
+    await expect(other.locator('.update')).toHaveCount(0);
   } finally {
     writeFileSync(file, before);
   }
@@ -743,3 +753,27 @@ for (const font of ['Arial', 'Verdana, "DejaVu Sans"'])
     });
     expect(outside).toEqual([]);
   });
+
+test('leaving a page before its slow work starts shows no error', async ({ page }) => {
+  await startReview(page, 3);
+  const records = page.url();
+  await step(page, 'Screen');
+  await page.evaluate(async (address) => {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const request = indexedDB.open('tandem-screen');
+      request.onsuccess = () => resolve(request.result);
+    });
+    location.hash = new URL(address).hash;
+    while (!document.querySelector('main.records')) await new Promise((r) => setTimeout(r));
+    // Keeps the list of reviews waiting, so that the old page is still there when its timer fires.
+    const store = db.transaction('projects', 'readwrite').objectStore('projects');
+    const until = performance.now() + 200;
+    const hold = () => {
+      if (performance.now() < until) store.count().onsuccess = hold;
+    };
+    hold();
+    location.hash = '#/';
+  }, records);
+  await expect(page.getByRole('heading', { name: 'Your reviews' })).toBeVisible();
+  await expect(page.locator('.alert')).toHaveCount(0);
+});

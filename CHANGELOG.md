@@ -16,6 +16,8 @@ Fixed after an independent review:
   says when a new version is ready.
 - Doubtful duplicates are no longer ticked, titles do not chain through the years, and thousands of equal
   titles no longer stop the page.
+- A decision on a record whose file was removed in another tab is refused instead of damaging backups.
+- Leaving a page quickly no longer shows an error about a review that is not open.
 - Long lines no longer run out of the boxes of the flow diagram.
 
 Added: group authors from PubMed files, PubMed IDs from more RIS and BibTeX fields, agreement in the

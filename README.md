@@ -105,8 +105,9 @@ a visit. **Save a backup after every session.** Private windows forget everythin
 - The title similarity threshold is a heuristic. Without a shared DOI or PubMed ID, these duplicates are
   not found: a shortened title (for example without its subtitle), the same title two or more years
   apart, and a short title with two or more spelling differences.
-- A title that more than 20 other records share or nearly share, such as "Editorial", is not used to find
-  duplicates. The page says how many records that concerns.
+- A title that more than 20 other records share, such as "Editorial", is not used to find duplicates. When
+  more than 20 only resemble it, just exact copies are offered. The page says how many records that
+  concerns.
 - LaTeX in BibTeX is decoded for common accents and symbols only.
 - 20,000 records for each review; tested with 5,000.
 - The confidence interval is a large-sample approximation. See [docs/methods.md](docs/methods.md).

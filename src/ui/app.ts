@@ -135,14 +135,18 @@ export function duplicateSearch(): DuplicateSearch {
 }
 
 /** Runs slow work after the page has been painted, and shows what went wrong instead of nothing. */
-export const later = (work: () => void) =>
+export const later = (work: () => void) => {
+  const started = app.review;
   setTimeout(() => {
+    // Another page, or newer data, has been asked for in the meantime.
+    if (app.review !== started) return;
     try {
       work();
     } catch (error) {
       showError(explain(error));
     }
   }, 30);
+};
 
 export const undecided = () =>
   activeRecords(review()).filter((r) => !review().mine.get(r.id)?.decision).length;

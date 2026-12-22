@@ -209,6 +209,18 @@ describe('two reviewers', () => {
     await expect(db.mergeDecisions(other.id, file)).rejects.toThrow(/different version/);
   });
 
+  it('gives one list one id, also when the first version stored a DOI cut short', async () => {
+    const cut = { ...refs(1)[0]!, doi: '10.1002/(sici)1097-0258(19981230)17:24' };
+    await db.addImport(project.id, INFO, [cut]);
+    const copy = await backUpAndRestore(project.id);
+    expect(copy.records.at(-1)?.doi).toBe('');
+    await db.lockRecords(project.id);
+    await db.lockRecords(copy.project.id);
+    expect((await load(copy.project.id)).project.setId).toBe(
+      (await load(project.id)).project.setId,
+    );
+  });
+
   it('a backup restores next to the original, complete', async () => {
     const { file } = await second(project.id, { 1: 'include', 2: 'exclude', 3: 'include' });
     for (const id of [1, 2, 3])

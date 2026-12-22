@@ -303,6 +303,33 @@ describe('duplicates', () => {
     expect(groups.map((g) => g.ids)).toEqual([[6001, 6002]]);
     expect(common).toEqual({ count: 6000, example: 'Editorial' });
   }, 60_000);
+  it('still offers an exact copy of a title that resembles many others', () => {
+    const title = (i: number) => `Annual conference of the imaginary falls society, abstract ${i}`;
+    const records = Array.from({ length: 40 }, (_, i) => record(i + 1, { title: title(i + 1) }));
+    records.push(record(41, { title: title(40) }));
+    const { groups, common } = search(records, []);
+    expect(groups).toMatchObject([{ ids: [40, 41], why: ['Same title'] }]);
+    expect(common.count).toBe(41);
+  });
+  it('asks about every matching pair in the end, also when its partner was removed', () => {
+    // 1 and 3 are two years apart, and each is like 2. Whatever 2 turns out to be, 3 comes up.
+    const records = [2015, 2016, 2017].map((year, i) => record(i + 1, { title: base, year }));
+    const distinct: string[] = [];
+    const asked = new Set<number>();
+    for (let round = 0; round < 5; round++) {
+      const [group] = findDuplicates(records, distinct);
+      if (!group) break;
+      group.ids.forEach((id) => asked.add(id));
+      const [kept, dup] = group.ids as [number, number];
+      if (looksSame(records[kept - 1]!, records[dup - 1]!)) records[dup - 1]!.dupOf = kept;
+      else distinct.push(`${kept}-${dup}`);
+    }
+    expect([...asked]).toEqual([1, 2, 3]);
+    expect(distinct).toEqual(['1-3']);
+    expect(findDuplicates(records, distinct)).toEqual([]);
+    // Said once about the removed copy, it need not be said again about the kept one.
+    expect(findDuplicates(records, ['2-3'])).toEqual([]);
+  });
   it('does not ask again about records a person called different', () => {
     const records = [record(1, { title: base }), record(2, { title: base })];
     expect(findDuplicates(records, ['1-2'])).toEqual([]);

@@ -74,38 +74,52 @@ export function findDuplicates(
   decided: ReadonlySet<number> = new Set(),
 ): DuplicateSearch {
   const active = records.filter((r) => r.dupOf === null);
-  const keys = new Map(active.map((r) => [r.id, titleKey(r.title)]));
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const keys = new Map(records.map((r) => [r.id, titleKey(r.title)]));
   const separate = new Set(distinct);
   const common = new Set<Rec>();
-  const edges = new Map<string, { a: Rec; b: Rec; why: string }>();
-  const link = (a: Rec, b: Rec, why: string) => {
+  const edges = new Map<string, { a: Rec; b: Rec; why: string; viaRemoved: boolean }>();
+  // A removed copy still speaks for the record that was kept in its place.
+  const link = (x: Rec, y: Rec, why: string) => {
+    const [a, b] = [byId.get(x.dupOf ?? x.id)!, byId.get(y.dupOf ?? y.id)!];
     const key = pairKey(a.id, b.id);
-    if (!separate.has(key) && !edges.has(key)) edges.set(key, { a, b, why });
+    if (a === b || edges.has(key) || separate.has(key) || separate.has(pairKey(x.id, y.id))) return;
+    const viaRemoved = a !== x || b !== y;
+    edges.set(key, { a, b, why: viaRemoved ? `${why} as a removed copy` : why, viaRemoved });
   };
-  const linkEqual = (value: (r: Rec) => string, why: string, fits: typeof yearsFit) => {
-    const seen = Map.groupBy(active, value);
+  const linkEqual = (
+    value: (r: Rec) => string,
+    why: (a: Rec, b: Rec) => string,
+    fits: typeof yearsFit,
+  ) => {
+    const seen = Map.groupBy(records, value);
     seen.delete('');
     for (const same of seen.values()) {
       if (same.length > COMMON) same.forEach((r) => common.add(r));
-      else same.forEach((b, i) => same.slice(0, i).forEach((a) => fits(a, b) && link(a, b, why)));
+      else
+        same.forEach((b, i) =>
+          same.slice(0, i).forEach((a) => fits(a, b) && link(a, b, why(a, b))),
+        );
     }
   };
 
   linkEqual(
     (r) => r.doi,
-    'Same DOI',
+    () => 'Same DOI',
     () => true,
   );
   linkEqual(
     (r) => r.pmid,
-    'Same PubMed ID',
+    () => 'Same PubMed ID',
     () => true,
   );
-  for (const [a, b, score] of similarTitles(active, keys, common))
+  for (const [a, b, score] of similarTitles(records, keys, common))
     link(a, b, score === 1 ? 'Same title' : `Similar title (${Math.floor(score * 100)}%)`);
   linkEqual(
-    (r) => (common.has(r) ? '' : squash(keys.get(r.id)!)),
-    'Same title apart from spaces or hyphens',
+    (r) => squash(keys.get(r.id)!),
+    // Exact copies also count among titles that resemble many others.
+    (a, b) =>
+      keys.get(a.id) === keys.get(b.id) ? 'Same title' : 'Same title apart from spaces or hyphens',
     yearsFit,
   );
 
@@ -120,15 +134,19 @@ export function findDuplicates(
   const years = new Map(active.map((r) => [r, r.year === null ? [] : [r.year]]));
   const spread = (list: number[]) => (list.length ? Math.max(...list) - Math.min(...list) : 0);
   const why = new Map<Rec, Set<string>>();
-  for (const { a, b, why: reason } of edges.values()) {
+  const joined = new Set<Rec>();
+  for (const { a, b, why: reason, viaRemoved } of edges.values()) {
     const [ra, rb] = [find(a), find(b)];
     if (ra !== rb) {
       const [ya, yb] = [years.get(ra)!, years.get(rb)!];
       const all = [...ya, ...yb];
-      if (!sameId(a, b) && spread(all) > Math.max(1, spread(ya), spread(yb))) continue;
+      // A pair that only a removed copy connects may be further apart, but then stays a pair.
+      const alone = viaRemoved && !joined.has(ra) && !joined.has(rb);
+      if (!sameId(a, b) && !alone && spread(all) > Math.max(1, spread(ya), spread(yb))) continue;
       parent.set(rb, ra);
       years.set(ra, all.length ? [Math.min(...all), Math.max(...all)] : []);
     }
+    joined.add(ra).add(rb);
     why.set(ra, new Set([...(why.get(ra) ?? []), ...(why.get(rb) ?? []), reason]));
   }
 
@@ -165,6 +183,7 @@ export function findDuplicates(
       };
     })
     .sort((a, b) => a.ids[0]! - b.ids[0]!);
+  for (const r of common) if (r.dupOf !== null) common.delete(r);
   const example = [...common].find((r) => r.title)?.title ?? '';
   return { groups, common: { count: common.size, example } };
 }

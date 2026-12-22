@@ -7,8 +7,10 @@ export function offerUpdates(registration: ServiceWorkerRegistration) {
     if (!registration.waiting || !navigator.serviceWorker.controller) return;
     if (document.querySelector('.update')) return;
     const use = () => {
+      // Another tab may have started it already.
+      if (!registration.waiting) return location.reload();
       navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
-      registration.waiting?.postMessage('use-now');
+      registration.waiting.postMessage('use-now');
     };
     // Outside #app, whose content is replaced on every step.
     document.body.prepend(

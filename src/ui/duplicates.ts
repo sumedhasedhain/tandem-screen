@@ -104,7 +104,7 @@ export function duplicatesStage(): View {
         h(
           'p',
           { class: 'notice' },
-          `${plural(common.count, 'record')} ${common.count === 1 ? 'shares its' : 'share their'} title, DOI or PubMed ID with more than 20 others${common.example ? `, for example “${common.example}”` : ''}. That is too common to be a sign of a duplicate, so they are listed only when something else matches.`,
+          `${plural(common.count, 'record')} ${common.count === 1 ? 'has a' : 'have a'} title, DOI or PubMed ID that more than 20 others share or resemble${common.example ? `, for example “${common.example}”` : ''}. That is too common to be a sign of a duplicate, so they are listed only when something else matches, or when up to 20 titles are exactly the same.`,
         ),
       );
     if (removed.length) add(body, removedList(removed, byId, !!p.setId));

@@ -103,7 +103,7 @@ export function normaliseDoi(value: string): string {
   let doi = /(?<![\d.])10\.\d{4,9}(?:\.\d+)*\/[^\s"]+/.exec(text)?.[0] ?? '';
   doi = doi.replace(/<(?:\/|br\b).*$/i, '');
   if (link && !/doi\.org\//i.test(text))
-    doi = doi.replace(/(?:\/(?:abstract|e?pdf|full|fulltext|html|meta|summary)|\.pdf)$/i, '');
+    doi = doi.replace(/(?:\/(?:abstract|e?pdf|full|fulltext|html|meta|summary)|\.pdf)+$/i, '');
   for (let before = ''; before !== doi;) {
     before = doi;
     doi = doi.replace(/[.,;:']+$/, '');

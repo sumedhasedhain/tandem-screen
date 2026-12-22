@@ -1,4 +1,5 @@
 import { activeRecords } from './outcome.ts';
+import { repairDoi } from './text.ts';
 import {
   LIMITS,
   UserError,
@@ -64,7 +65,8 @@ const shared = (records: readonly Rec[]): Rec[] =>
       volume: r.volume,
       issue: r.issue,
       pages: r.pages,
-      doi: r.doi,
+      // As it is shown, so that a list and its restored backup always count as the same.
+      doi: repairDoi(r.doi),
       pmid: r.pmid,
       keywords: r.keywords,
       type: r.type,

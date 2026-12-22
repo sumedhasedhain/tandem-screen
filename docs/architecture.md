@@ -71,8 +71,9 @@ records. The same list restored from an older backup gets the same id again.
 Identifiers use a lookup table. Titles use prefix filtering: two word sets that overlap by 0.7 must
 share a word among the rarest few of each, so only those words are indexed, and no qualifying pair is
 missed. A property test compares it with checking every pair. A title, DOI or PubMed ID that more than 20
-other records share is set aside, which also keeps the number of pairs in proportion to the records.
+other records share is set aside; of a title that more than 20 resemble, only exact copies count. This also keeps the number of pairs in proportion to the records.
 
+A removed copy still counts for the record that was kept, so nothing that matched it is forgotten.
 Linked records form a group, but similar titles cannot chain one across more than two neighbouring
 years. `looksSame` decides which records start ticked, always compared with the one that is kept.
 

@@ -76,6 +76,7 @@ describe('fields', () => {
     ['https://doi.org/10.5555/x1?utm_source=mail#top', '10.5555/x1'],
     ['https://x.org/articles/10.3389/fpubh.2020.1/full', '10.3389/fpubh.2020.1'],
     ['https://x.org/doi/pdf/10.5555/x1.pdf', '10.5555/x1'],
+    ['https://x.org/content/doi/10.1108/x-01-2020-0001/full/html', '10.1108/x-01-2020-0001'],
     // Cut at the "<" by the program that wrote the file: the same for a whole journal issue.
     ['10.1002/(sici)1097-0258(19981230)17:24', ''],
     ['10.1175/1520-0493(1998)126', ''],

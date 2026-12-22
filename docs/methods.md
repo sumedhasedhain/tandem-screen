@@ -5,9 +5,16 @@
 - **RIS**: a two-character tag, two spaces, a hyphen; `TY` starts and `ER` ends a record; `N2` and `AB`
   both hold abstracts ([overview](<https://en.wikipedia.org/wiki/RIS_(file_format)>),
   [community specification](https://gris.readthedocs.io/en/latest/specification.html)). Reading is
-  tolerant: wrapped lines, one space before the hyphen for known tags, and missing `ER` are accepted,
-  and the last is reported. An accession number (`AN`) is taken for a PubMed ID only when the record
-  names PubMed or MEDLINE as its database.
+  tolerant: wrapped lines and missing `ER` are accepted, and the last is reported. One space before the
+  hyphen is accepted when the `TY` line of the record has it too; otherwise a line such as
+  "AD - related decline" is text. Repeated `AB` or `N2` lines are joined, and the longer of the two is
+  kept. When a field with one value appears twice, the preview names what was left out, and it lists the
+  fields that are not kept.
+- **PubMed IDs in RIS** have no field of their own. Read are: `AN` when the record names PubMed, MEDLINE
+  or NLM as its database; "PMID: ..." inside `N1`; `C2` in Scopus records
+  ([Scopus field mapping](https://www.elsevier.support/scopus/answer/what-ris-format-mapping-does-scopus-use-when-exporting-results-when-exchanging-citation-information));
+  `C5` in Embase records. For `C5` there is no official description; it rests on an
+  [export shown in the Zotero forum](https://forums.zotero.org/discussion/comment/396047).
 - **PubMed format**: tags as listed in the
   [PubMed help](https://pubmed.ncbi.nlm.nih.gov/help/#pubmed-format). The layout (tag padded to four
   characters, hyphen, continuation lines indented by six) was checked against a record returned by the
@@ -21,14 +28,20 @@
 ## Duplicates
 
 DOIs are compared without ASCII letter case, as the
-[DOI name rules](https://www.iana.org/assignments/urn-formal/doi) require. Titles are
+[DOI name rules](https://www.iana.org/assignments/urn-formal/doi) require. A DOI can contain nearly any
+character. Older ones in SICI form hold `<` and `>`, for example
+`10.1002/(sici)1097-0258(19981230)17:24<2815::aid-sim110>3.0.co;2-8`; cut at the `<`, they are the same
+for a whole journal issue. The app removes only what a link or markup adds, and leaves out a DOI that is
+recognisably cut short, with a note. Titles are
 compared after removing case, accents and punctuation. Two titles are a candidate when their word sets
 overlap by at least 0.7 and their character pairs by at least 0.85 (both Sørensen–Dice), with years at
-most one apart or unknown. The thresholds are heuristics chosen on synthetic data. They decide what you
+most one apart or unknown, or when they differ only in spaces and hyphens. The thresholds are heuristics chosen on synthetic data. They decide what you
 are asked about; they never remove a record.
 
 "Confirm at once" is offered only where all members share a DOI or PubMed ID, none of their identifiers
-disagree, and their titles are at least 0.9 alike.
+disagree, and their titles are at least 0.9 alike. In other groups a record starts ticked only when no
+identifier and no number in the title disagrees with the kept record, and a title of one or two words is
+never enough.
 
 ## Decisions
 
@@ -61,8 +74,10 @@ Known-answer tests:
 
 Bland uses a simpler standard error, so only his κ is compared. The interval is unreliable for small
 samples and near ±1. When all decisions of both reviewers fall in one category, κ has no value and the
-app says so. The main figure uses two categories (full text or exclude); the figure with maybe as its
-own category is shown below it. Only the independent decisions count, never the resolutions.
+app says so. When the standard error is 0, as with perfect agreement or when one reviewer always chose
+the same, the app gives no interval, because one of zero width would look like certainty. The main figure uses two categories (full text or exclude); the figure with maybe as its
+own category is shown below it. Only the independent decisions count, never the resolutions, and nothing
+that changed after the first conflict was settled.
 
 The app reports the value and does not label it as "good" or "poor".
 

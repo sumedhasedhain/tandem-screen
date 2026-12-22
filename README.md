@@ -14,20 +14,24 @@ It is for students and small teams who cannot pay for a hosted tool or may not u
 ## What it does
 
 - **Import** RIS, PubMed (`.nbib`, `.txt`) and BibTeX. It detects the text encoding, shows what it
-  read before adding anything, and lists everything it could not read cleanly with line numbers.
+  read before adding anything, lists everything it could not read cleanly,
+  and names the fields it does not keep.
 - **Duplicates** by DOI, PubMed ID, or similar title with a year at most one apart. You confirm every
-  removal; removed records stay stored and can come back until the record list is shared.
+  removal, and records that look doubtful (other identifiers, "part 1" and "part 2") are shown but not
+  ticked. Removed records stay stored and can come back until the record list is shared.
 - **Screening from the keyboard**: include, maybe, exclude with a reason, notes, undo, keyword marking,
   search. The next record appears when the decision has been written to disk, not before.
 - **A blind second reviewer.** The package for them holds the records, reasons and keywords, and
   nothing about your screening. Your copy will not open their decisions until you have finished yours.
 - **Compare**: percent agreement and Cohen's kappa with a 95% confidence interval, then the conflicts
-  one at a time, with both decisions and notes next to the record.
+  one at a time, with both decisions and notes next to the record. The figures are fixed when the first
+  conflict is settled, and later changes to a decision file are marked next to them.
 - **PRISMA 2020 flow** numbers up to "reports sought for retrieval", as SVG, counted from the
   decisions themselves and marked as a draft while anything is open.
 - **Export** the included records as RIS or CSV, and all records with both decisions as CSV.
-- **Backup** of the whole review as one file, and restoring it next to what is already there.
-- Works offline after the first visit.
+- **Backup** of the whole review as one file, read back as a check before it is saved, and restored next
+  to what is already there.
+- Works offline after the first visit, and says when a newer version is ready.
 
 | Duplicates                                     | Compare                                                       |
 | ---------------------------------------------- | ------------------------------------------------------------- |
@@ -98,8 +102,11 @@ a visit. **Save a backup after every session.** Private windows forget everythin
 - Two reviewers. A third is refused rather than half supported.
 - Blinding is enforced by the app, not by encryption. Decision files and backups are readable JSON, so
   a reviewer who opens one in a text editor will see what is in it.
-- The title similarity threshold is a heuristic. A shortened title (for example without its subtitle)
-  without a shared DOI or PubMed ID is not found.
+- The title similarity threshold is a heuristic. Without a shared DOI or PubMed ID, these duplicates are
+  not found: a shortened title (for example without its subtitle), the same title two or more years
+  apart, and a short title with two or more spelling differences.
+- A title that more than 20 other records share or nearly share, such as "Editorial", is not used to find
+  duplicates. The page says how many records that concerns.
 - LaTeX in BibTeX is decoded for common accents and symbols only.
 - 20,000 records for each review; tested with 5,000.
 - The confidence interval is a large-sample approximation. See [docs/methods.md](docs/methods.md).

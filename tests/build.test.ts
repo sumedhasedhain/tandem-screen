@@ -29,6 +29,11 @@ it('gives a new offline version for a change in any shipped file', async () => {
     append('index.html', '<!-- x -->'),
     append('public/icon.svg', ' '),
     append('public/manifest.webmanifest', ' '),
+    // The same length, so that only the content differs.
+    (folder: string) => {
+      const file = join(folder, 'public/icon.svg');
+      writeFileSync(file, readFileSync(file, 'utf8').replace('<svg', '<SVG'));
+    },
     append('src/style.css', '.x{color:red}'),
     append('src/main.ts', "\nconsole.log('x');"),
     // The page policy ends up in index.html, like this:

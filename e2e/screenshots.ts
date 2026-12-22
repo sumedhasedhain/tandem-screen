@@ -45,6 +45,7 @@ test('screenshots', async ({ page, browser }) => {
   const pack = await saved(page, 'Fix the list and save the package');
   await step(page, 'Screen');
   await screen(page, 38, (n) => n % 13 === 5);
+  await expect(page.getByText('Record 39 of 96', { exact: true })).toBeVisible();
   await shot(page, 'screening');
   await screen(page, 58, (n) => n % 17 === 3);
 
@@ -74,6 +75,7 @@ test('screenshots', async ({ page, browser }) => {
   await page.locator('#decision-file').setInputFiles(decisions.file);
   await page.getByRole('button', { name: 'Merge', exact: true }).click();
   await expect(page.locator('.opinions')).toBeVisible();
+  await expect(page.locator('.status.shown')).toHaveCount(0, { timeout: 20_000 });
   await shot(page, 'compare');
   await page.locator('.agreement').screenshot({ path: 'docs/screenshots/agreement.png' });
   while (

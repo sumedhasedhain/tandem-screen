@@ -5,7 +5,7 @@ Version 0.1. Suitable for a real two-person screening if you save backups and re
 | Area          | State                                                                                                                   |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Core workflow | Complete, and tested from import to settled report in two browser profiles                                              |
-| Data safety   | Transactional writes; tests for reload, two tabs and failed writes                                                      |
+| Data safety   | Transactional writes; tests for reload, two tabs, failed writes, and restoring backups after random use                 |
 | Speed         | With 5,000 records on the development machine: median 11 ms from key press to next record, about 1.3 s to import a file |
 | Accessibility | axe finds no violations on the tested pages; keyboard complete. No test with people who use screen readers              |
 | Browsers      | Chrome tested. Firefox and Safari untested                                                                              |
@@ -26,4 +26,4 @@ Version 0.1. Suitable for a real two-person screening if you save backups and re
 - **One person merges.** If both reviewers settled conflicts separately, nothing would combine the
   results, so only the lead's copy can merge.
 - Duplicate search runs on the main thread: under one second for 5,000 synthetic titles, longer when
-  very many titles are nearly the same.
+  many titles are nearly the same.

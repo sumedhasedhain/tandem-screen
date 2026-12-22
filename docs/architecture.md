@@ -26,9 +26,14 @@ is stored, so totals cannot drift from the decisions.
 3. **Another tab cannot be overwritten.** Tabs tell each other about changes through a
    BroadcastChannel. If a message is missed, the comparison in step 1 refuses the write and the page
    shows the other tab's decision. Notes from two tabs are joined.
-4. **Notes are written at every keystroke** and before leaving a record.
-5. **Key repeat is ignored**, so holding a key cannot decide a row of unseen records.
-6. **Files never replace anything.** Packages and backups open as new reviews.
+4. **Undo changes only its own decision.** If the stored decision is no longer the one being undone,
+   nothing is written and the page says what is stored now.
+5. **Notes are written at every keystroke** and before leaving a record.
+6. **Key repeat is ignored**, so holding a key cannot decide a row of unseen records.
+7. **Files never replace anything.** Packages and backups open as new reviews.
+8. **A backup is read back before it is offered**, with the same code that restores it. If that fails,
+   nothing is saved and the page says so. A property test restores backups after random sequences of
+   imports, decisions, undo, notes, removals and duplicates.
 
 Each has a test in `tests/db.test.ts` or `e2e/app.spec.ts`.
 
@@ -52,17 +57,30 @@ refuses unknown values, wrong types and oversized lists.
   inside the transaction that stores the decisions.
 - A backup does show its owner's decisions. Its file name says private, and opening one asks first,
   with a warning for the other reviewer.
-- After the merge the lead's own decisions are read-only, so agreement is measured on independent
-  judgements. Resolutions are stored separately.
+- After the merge the lead's own decisions are read-only. When the first conflict is settled, the other
+  reviewer's decisions of that moment are stored with the review, and agreement is counted from them
+  from then on. A newer decision file changes outcomes, not these figures, and the page and the report
+  say how many decisions it changed. Resolutions are stored separately.
 
-Saving the first package fixes the record list and gives it an id. Only decision files with that id can
-be merged, so both reviewers always judged the same records.
+Saving the first package fixes the record list and gives it an id, worked out from the content of the
+records. Only decision files with that id can be merged, so both reviewers always judged the same
+records. The same list restored from an older backup gets the same id again.
 
 ## Duplicate search
 
 Identifiers use a lookup table. Titles use prefix filtering: two word sets that overlap by 0.7 must
 share a word among the rarest few of each, so only those words are indexed, and no qualifying pair is
-missed. A property test compares it with checking every pair.
+missed. A property test compares it with checking every pair. A title, DOI or PubMed ID that more than 20
+other records share is set aside, which also keeps the number of pairs in proportion to the records.
+
+Linked records form a group, but similar titles cannot chain one across more than two neighbouring
+years. `looksSame` decides which records start ticked, always compared with the one that is kept.
+
+## Offline copy
+
+`sw.js` is written after everything else in the build. Its cache version is a hash of the name and
+content of every shipped file, including the final `index.html` with the page policy. A new version waits
+until all tabs are closed or the person chooses it in the notice; it never replaces a page in use.
 
 ## Security
 

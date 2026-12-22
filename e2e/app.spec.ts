@@ -1,6 +1,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { asRis, synthetic } from '../scripts/synthetic.ts';
+import { prismaSvg } from '../src/core/prisma.ts';
 import {
   accessible,
   breakStorage,
@@ -703,3 +704,42 @@ test('offers a new version and changes to it only when asked', async ({ page }) 
     writeFileSync(file, before);
   }
 });
+
+for (const font of ['Arial', 'Verdana, "DejaVu Sans"'])
+  test(`the text of the flow diagram fits its boxes in ${font}`, async ({ page }) => {
+    const source = { name: 'Cochrane Central Register of Controlled Trials', count: 20000 };
+    const n = 20000;
+    const svg = prismaSvg({
+      sources: [
+        { ...source, kind: 'database' },
+        { ...source, kind: 'register' },
+      ],
+      databases: n,
+      registers: n,
+      identified: n,
+      duplicates: n,
+      screened: n,
+      excluded: n,
+      sought: n,
+      pending: n,
+      conflicts: 0,
+    });
+    await page.setContent(svg.replace(/font-family="[^"]*"/, `font-family='${font}'`));
+    const outside = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll('rect[stroke][fill="#fff"]')].map((r) =>
+        (r as SVGRectElement).getBBox(),
+      );
+      const whole = document.querySelector('svg')!.viewBox.baseVal;
+      return [...document.querySelectorAll('text:not([transform])')].flatMap((t) => {
+        const b = (t as SVGTextElement).getBBox();
+        const box = boxes.find(
+          (r) => b.x >= r.x && b.x < r.x + r.width && b.y >= r.y && b.y < r.y + r.height,
+        );
+        const right = (box ?? whole).x + (box ?? whole).width - 6;
+        return b.x + b.width > right
+          ? [`${t.textContent}: ${Math.round(b.x + b.width - right)}`]
+          : [];
+      });
+    });
+    expect(outside).toEqual([]);
+  });

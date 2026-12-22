@@ -38,7 +38,7 @@ export function prismaSvg(flow: Flow): string {
     `  ${n('Removed for other reasons', 0)}`,
   ];
   const height = (lines: string[]) => lines.length * LINE + PAD * 2 - 5;
-  const [lx, rx, w] = [62, 418, 310];
+  const [lx, rx, w] = [62, 488, 380];
   const parts: string[] = [];
   const box = (x: number, y: number, h: number, lines: string[]) => {
     parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="#1b2b33"/>`);
@@ -91,5 +91,5 @@ export function prismaSvg(flow: Flow): string {
   );
   const total = y + 34;
   const summary = `${flow.identified} records identified, ${flow.duplicates} duplicates removed, ${flow.screened} screened, ${flow.excluded} excluded, ${flow.sought} reports sought for retrieval, ${flow.pending} not settled.`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 744 ${total}" width="744" height="${total}" role="img" aria-labelledby="flow-title flow-desc" font-family="Arial, Helvetica, sans-serif" font-size="13.5" fill="#16242b"><title id="flow-title">PRISMA 2020 flow, title and abstract screening</title><desc id="flow-desc">${summary}</desc><defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 8 4 0 8z" fill="#1b2b33"/></marker></defs><rect width="744" height="${total}" fill="#fff"/>${parts.join('')}</svg>\n`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 884 ${total}" width="884" height="${total}" role="img" aria-labelledby="flow-title flow-desc" font-family="Arial, Helvetica, sans-serif" font-size="13.5" fill="#16242b"><title id="flow-title">PRISMA 2020 flow, title and abstract screening</title><desc id="flow-desc">${summary}</desc><defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 8 4 0 8z" fill="#1b2b33"/></marker></defs><rect width="884" height="${total}" fill="#fff"/>${parts.join('')}</svg>\n`;
 }

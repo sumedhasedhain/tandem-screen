@@ -61,6 +61,7 @@ test('screenshots', async ({ page, browser }) => {
   await second.getByRole('dialog').getByLabel('Your name').fill('Reviewer 2');
   await second.getByRole('button', { name: 'Start screening' }).click();
   await screen(second, 12, (n) => n === 7);
+  await expect(second.getByText('Record 13 of 96', { exact: true })).toBeAttached();
   await second.evaluate(() => window.scrollTo(0, 0));
   await second.getByRole('button', { name: 'Exclude', exact: true }).tap();
   await second.waitForTimeout(200);

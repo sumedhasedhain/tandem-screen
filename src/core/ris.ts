@@ -126,10 +126,12 @@ function toReference(f: FieldReader): Reference {
 /** Where databases put the PubMed ID; docs/methods.md has the source for each. */
 function pubmedId(f: FieldReader): string {
   const from = f.peek('DB', 'DP').join(' ');
-  const embase = /embase/i.test(from);
+  const link = f.peek('UR').join(' ');
+  const embase = /embase/i.test(from) || /\bembase\.com\//i.test(link);
+  const scopus = /scopus/i.test(from) || /\bscopus\.com\//i.test(link);
   const values = [
     ...(/pubmed|medline|\bNLM\b/i.test(from) && !embase ? f.peek('AN') : []),
-    ...(/scopus/i.test(from) ? f.peek('C2') : []),
+    ...(scopus ? f.peek('C2') : []),
     ...(embase ? f.peek('C5') : []),
   ];
   return (

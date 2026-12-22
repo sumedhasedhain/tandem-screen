@@ -74,7 +74,7 @@ const unclosed = (text: string, open: string, close: string) =>
 const isCutDoi = (doi: string) =>
   unclosed(doi, '<', '>') ||
   unclosed(doi, '[', ']') ||
-  /^10\.[\d.]+\/(?:\(sici\))?\d{4}-\d{3}[\dx]\(\d{4,8}\)[\d:]*$/i.test(doi) ||
+  /^10\.[\d.]+\/(?:\(sici\))?\d{4}-\d{3}[\dx]\(\d{4,8}(?:\/\d+)?\)[\d:/]*$/i.test(doi) ||
   (/\/\(sici\)/i.test(doi) && !/>.*;\d-.$/.test(doi));
 
 /** Corrects DOIs that version 0.1.0 stored cut short, or with the rest of a link behind them. */

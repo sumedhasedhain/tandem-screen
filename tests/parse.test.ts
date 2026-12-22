@@ -78,6 +78,8 @@ describe('fields', () => {
     ['https://x.org/doi/pdf/10.5555/x1.pdf', '10.5555/x1'],
     // Cut at the "<" by the program that wrote the file: the same for a whole journal issue.
     ['10.1002/(sici)1097-0258(19981230)17:24', ''],
+    ['10.1175/1520-0493(1998)126', ''],
+    ['10.1175/1520-0493(19980815/30)17:15/16', ''],
     ['10.1002/(sici)1097-0258(19981230)17:24<2815::aid-sim110', ''],
   ])('reads the whole DOI, or none, from %s', (raw, doi) => {
     expect(normaliseDoi(raw)).toBe(doi);
@@ -213,6 +215,7 @@ ER  -
     ['N1  - Cited by: 3\nN1  - Export Date: 1 May 2026; PMID: 34567890'],
     ['DB  - Scopus\nC2  - 34567890'],
     ['DB  - Embase\nDB  - Medline\nC5  - 34567890'],
+    ['UR  - https://www.embase.com/search/results?id=L1\nC5  - 34567890'],
   ])('finds the PubMed ID in %j', (lines) => {
     expect(parseFile(`TY  - JOUR\nTI  - X\n${lines}\nER  - \n`).references[0]?.pmid).toBe(
       '34567890',

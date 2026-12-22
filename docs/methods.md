@@ -64,9 +64,7 @@ samples and near ±1. When all decisions of both reviewers fall in one category,
 app says so. The main figure uses two categories (full text or exclude); the figure with maybe as its
 own category is shown below it. Only the independent decisions count, never the resolutions.
 
-The app does not label values as "good" or "poor". The
-[Cochrane Handbook (version 5.1, section 7.2.6)](https://training.cochrane.org/handbook/archive/v5.1/chapter_7/7_2_6_measuring_agreement.htm)
-warns that such cut-points are arbitrary.
+The app reports the value and does not label it as "good" or "poor".
 
 ## PRISMA 2020
 
